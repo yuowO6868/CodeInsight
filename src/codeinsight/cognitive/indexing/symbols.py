@@ -55,7 +55,12 @@ class SymbolIndex:
     imports_by_module: dict[str, list[str]] = field(default_factory=dict)
     """模块 qualname → 它 import 到的模块 qualname 列表。"""
 
-    def add(self, qualname: str, name: str, symbol_id: int, module_qualname: str) -> None:
+    kinds: dict[int, str] = field(default_factory=dict)
+
+    def add(
+        self, qualname: str, name: str, symbol_id: int, module_qualname: str, kind: str = ""
+    ) -> None:
+        self.kinds[symbol_id] = kind
         self.by_qualname.setdefault(qualname, []).append(symbol_id)
         self.by_name.setdefault(name, []).append(symbol_id)
         self.qualname_to_module[qualname] = module_qualname
@@ -143,7 +148,7 @@ def write_symbols(
         symbol_id = int(cur.lastrowid or 0)
         inserted.append(symbol_id)
         local_by_qualname[symbol.qualname] = symbol_id
-        index.add(symbol.qualname, symbol.name, symbol_id, module_qualname)
+        index.add(symbol.qualname, symbol.name, symbol_id, module_qualname, symbol.kind.value)
         if _is_module_level(symbol, module_qualname):
             bucket = index.module_symbols.setdefault(module_qualname, {})
             bucket.setdefault(symbol.name, []).append(symbol_id)

@@ -62,7 +62,7 @@ from codeinsight.cognitive.parsing.base import ParseContext
 from codeinsight.cognitive.parsing.python_parser import PythonParser
 from codeinsight.storage.sqlite import ensure_schema, open_sqlite
 
-PARSER_VERSION = "python-ast-2"
+PARSER_VERSION = "python-ast-3"
 """解析器版本。变了就要重建索引（`repo_state.parser_version` 不匹配时强制全量）。"""
 
 _INDEXED_FILE_ROLES = frozenset({"source", "test", "generated", "config", "doc", "vendored"})
@@ -297,7 +297,7 @@ def run_index(
                 src_modules[symbol.qualname] = entry.module_qualname
             symbol_count += len(ids)
             scopes[entry.path] = scope
-            bindings[entry.module_qualname] = build_bindings(entry.parsed.imports)
+            bindings[entry.module_qualname] = build_bindings(entry.parsed, entry.module_qualname)
 
             # ── 切块（ADR 0005）────────────────────────────────
             # vendored 文件只进符号索引，不进块索引（ADR 0015 第二档）：

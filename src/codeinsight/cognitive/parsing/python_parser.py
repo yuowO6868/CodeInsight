@@ -83,9 +83,13 @@ class _Collector:
     shadowed: dict[str, set[str]] = field(default_factory=dict)
     parents: dict[str, str] = field(default_factory=dict)
 
+    nested: set[str] = field(default_factory=set)
+    inferred: dict[ast.Call, str] = field(default_factory=dict)
+
     def add_symbol(self, sym: ParsedSymbol) -> None:
         self.symbols.append(sym)
-        self.local.setdefault(sym.name, sym.qualname)
+        if sym.parent_qualname == self.module_qualname:
+            self.local.setdefault(sym.name, sym.qualname)
         self.local[sym.qualname] = sym.qualname
         self.kinds[sym.qualname] = sym.kind
 
@@ -195,6 +199,7 @@ class PythonParser:
         else:
             package = module_qn.rsplit(".", 1)[0] if "." in module_qn else ""
 
+        _infer_calls(collector, tree, package)
         self._visit_body(collector, tree.body, module_qn, None, module_qn, lines, package)
         return ParsedFile(
             path=path,
@@ -271,7 +276,9 @@ class PythonParser:
                     dst,
                     EdgeKind.INHERITS,
                     node.lineno,
-                    dst_qualname=self._resolve(col, dst, qualname),
+                    dst_qualname=self._resolve(
+                        col, dst, _Scope(owner=qualname, class_qualname=None)
+                    ),
                 )
             else:
                 # 基类是动态表达式（如 `metaclass=...` 之外的计算结果）——记不出来就记不出来
@@ -280,6 +287,11 @@ class PythonParser:
         for deco in node.decorator_list:
             col.add_edge(qualname, _decorator_name(deco), EdgeKind.DECORATOR, node.lineno)
 
+        # 先登记完整方法名，不让方法定义顺序或其他类的同名方法影响解析。
+        for method in node.body:
+            if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                full = f"{qualname}.{method.name}"
+                col.local[full] = full
         # 类体里继续收集：方法、嵌套类、类属性
         self._visit_body(col, node.body, qualname, qualname, qualname, lines, package)
 
@@ -301,7 +313,12 @@ class PythonParser:
         parameters = {arg.arg for arg in arguments}
         if class_qualname:
             parameters -= {"self", "cls"}
-        col.shadowed[qualname] = bindings.names | parameters
+        # 嵌套定义只在词法作用域中可见，参数或其他赋值与其同名时不推断。
+        for child in node.body:
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if child.name not in bindings.names | parameters:
+                    col.nested.add(f"{qualname}.{child.name}")
+        col.shadowed[qualname] = bindings.names | parameters | bindings.definitions
         col.parents[qualname] = prefix
         end = getattr(node, "end_lineno", node.lineno) or node.lineno
 
@@ -492,11 +509,25 @@ class PythonParser:
 
     def _emit_call(self, col: _Collector, node: ast.Call, scope: _Scope) -> None:
         func = node.func
+        if node in col.inferred:
+            col.add_edge(
+                scope.owner,
+                _dotted_name(func) or "",
+                EdgeKind.CALL,
+                node.lineno,
+                dst_qualname=col.inferred[node],
+                confidence=0.8,
+            )
+            return
         root = func.id if isinstance(func, ast.Name) else _base_name(func)
         owner = scope.owner
         shadowed = False
         while owner in col.shadowed:
             if root in col.shadowed[owner]:
+                nested = f"{owner}.{root}"
+                if isinstance(func, ast.Name) and nested in col.nested and nested in col.local:
+                    col.add_edge(scope.owner, root, EdgeKind.CALL, node.lineno, dst_qualname=nested)
+                    return
                 shadowed = True
                 break
             owner = col.parents.get(owner, "")
@@ -586,9 +617,10 @@ class _LocalBindings(ast.NodeVisitor):
 
     def __init__(self) -> None:
         self.names: set[str] = set()
+        self.definitions: set[str] = set()
 
     def visit_Name(self, node: ast.Name) -> None:
-        if isinstance(node.ctx, ast.Store):
+        if isinstance(node.ctx, (ast.Store, ast.Del)):
             self.names.add(node.id)
 
     def visit_Import(self, node: ast.Import) -> None:
@@ -603,15 +635,116 @@ class _LocalBindings(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        return
+        self.definitions.add(node.name)
 
     visit_AsyncFunctionDef = visit_FunctionDef
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        return
+        self.definitions.add(node.name)
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
         return
+
+
+def _infer_calls(col: _Collector, tree: ast.Module, package: str) -> None:
+    """仅传播直线语句中的单次赋值。函数内多次写入、分支赋值均不猜。"""
+    from collections import Counter
+
+    definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    exports: dict[str, str] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, definitions):
+            exports[stmt.name] = f"{col.module_qualname}.{stmt.name}"
+        elif isinstance(stmt, ast.Import):
+            for item in stmt.names:
+                head = item.name.split(".")[0]
+                exports[item.asname or head] = item.name if item.asname else head
+        elif isinstance(stmt, ast.ImportFrom):
+            base = stmt.module or ""
+            if stmt.level:
+                prefix = package.split(".")[: len(package.split(".")) - stmt.level + 1]
+                base = ".".join(filter(None, [*prefix, base]))
+            for item in stmt.names:
+                exports[item.asname or item.name] = f"{base}.{item.name}"
+
+    def scan(fn, attrs, attr_counts):
+        # 值为 (限定名, 是否来自构造调用)。不能把实例本身的调用指向构造器。
+        env: dict[str, tuple[str, bool]] = dict(attrs)
+        writes = Counter(
+            _dotted_name(n)
+            for n in ast.walk(fn)
+            if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))
+        )
+        bound = _LocalBindings()
+        for stmt in fn.body:
+            bound.visit(stmt)
+        blocked = (
+            bound.names
+            | bound.definitions
+            | {a.arg for a in ast.walk(fn.args) if isinstance(a, ast.arg)}
+        )
+
+        def resolve(name):
+            if not name:
+                return None
+            if name in env:
+                return env[name]
+            root, dot, tail = name.partition(".")
+            if root in blocked or root not in exports:
+                return None
+            return exports[root] + dot + tail, False
+
+        for stmt in fn.body:
+            if isinstance(stmt, definitions):
+                continue
+            for call in ast.walk(stmt):
+                if not isinstance(call, ast.Call):
+                    continue
+                name = _dotted_name(call.func)
+                if not name:
+                    continue
+                receiver, _, method = name.rpartition(".")
+                if receiver in env:
+                    col.inferred[call] = f"{env[receiver][0]}.{method}"
+                elif name in env and not env[name][1]:
+                    col.inferred[call] = env[name][0]
+            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+                target = stmt.targets[0]
+            elif isinstance(stmt, ast.AnnAssign):
+                target = stmt.target
+            else:
+                continue
+            name = _dotted_name(target)
+            value = stmt.value
+            if not name or not value:
+                continue
+            if isinstance(value, ast.Call):
+                source = resolve(_dotted_name(value.func))
+                fact = (source[0], True) if source and not source[1] else None
+            else:
+                fact = resolve(_dotted_name(value))
+            if not fact:
+                continue
+            if isinstance(target, ast.Name) and writes[name] == 1:
+                env[name] = fact
+            elif fn.name == "__init__" and name.startswith("self.") and attr_counts[name] == 1:
+                attrs[name] = env[name] = fact
+
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            scan(node, {}, Counter())
+        elif isinstance(node, ast.ClassDef):
+            counts = Counter(
+                _dotted_name(n)
+                for n in ast.walk(node)
+                if isinstance(n, ast.Attribute) and isinstance(n.ctx, (ast.Store, ast.Del))
+            )
+            attrs = {}
+            methods = [
+                m for m in node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
+            ]
+            for method in sorted(methods, key=lambda m: m.name != "__init__"):
+                scan(method, attrs, counts)
 
 
 def _header_of(lines: list[str], lineno: int) -> str:

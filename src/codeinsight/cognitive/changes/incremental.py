@@ -618,7 +618,7 @@ def _rewrite_edges(conn: sqlite3.Connection, project_id: int, entries) -> None:
     if not entries:
         return
     index = _rebuild_symbol_index(conn, project_id)
-    bindings = {module: build_bindings(parsed.imports) for _, module, parsed, _, _ in entries}
+    bindings = {module: build_bindings(parsed, module) for _, module, parsed, _, _ in entries}
     resolver = EdgeResolver(index, bindings)
     for path, module, parsed, _, _ in entries:
         rows = conn.execute(
@@ -654,16 +654,16 @@ def _rebuild_symbol_index(conn: sqlite3.Connection, project_id: int) -> SymbolIn
     index = SymbolIndex()
     rows = conn.execute(
         """
-        SELECT s.id, s.qualname, s.name, m.qualname
+        SELECT s.id, s.qualname, s.name, m.qualname, s.kind
         FROM symbol s LEFT JOIN module m ON m.id = s.module_id
         WHERE s.project_id = ?
         """,
         (project_id,),
     ).fetchall()
-    for symbol_id, qualname, name, module in rows:
+    for symbol_id, qualname, name, module, kind in rows:
         if not module:
             continue
-        index.add(qualname, name, int(symbol_id), module)
+        index.add(qualname, name, int(symbol_id), module, kind)
         if qualname.startswith(f"{module}.") and qualname.count(".") == module.count(".") + 1:
             index.module_symbols.setdefault(module, {}).setdefault(name, []).append(int(symbol_id))
     return index

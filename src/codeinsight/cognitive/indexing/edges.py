@@ -88,40 +88,26 @@ class ImportBindings:
         if local_name in self.from_imports:
             path, original = self.from_imports[local_name]
             if rest:
-                # 原始名可能是来源模块的子模块（a.b.rest），
-                # 也可能是来源模块里的符号（a.rest）。
-                return [f"{path}.{original}.{rest}", f"{path}.{rest}"]
+                return [f"{path}.{original}.{rest}"]
             return [f"{path}.{original}"]
         return []
 
 
-def build_bindings(imports) -> ImportBindings:
-    """从解析出的 import 列表构造名字绑定。
-
-    `ParsedImport.module` 是**绝对模块路径**（相对导入已在解析器里解析过）。
-    `names` 是原始名，`local_names` 是本地名；缺省时两者相同。
-    """
+def build_bindings(parsed, module: str) -> ImportBindings:
+    """仅模块级导入可被整个文件共享。"""
+    lines = {
+        e.lineno for e in parsed.edges if e.kind is EdgeKind.IMPORTS and e.src_qualname == module
+    }
     bindings = ImportBindings()
-    for imp in imports:
-        module = imp.module
-        if not module:
+    for imp in parsed.imports:
+        if not imp.module or imp.lineno not in lines:
             continue
-        locals_ = imp.local_names or imp.names
-        for original, local in zip(imp.names, locals_, strict=False):
-            if not local or not original:
-                continue
-            if original == module.split(".")[0] and local == original:
-                # `import a.b` → 名字 `a` 绑到顶层包 `a`
-                bindings.plain[local] = original
-            elif local != original and module.endswith(original):
-                # `import a.b as b` → 名字 `b` 绑到模块 `a.b`
-                bindings.plain[local] = module
-            elif local != original and "." not in module:
-                # `import numpy as np` → 名字 `np` 绑到模块 `numpy`
-                bindings.plain[local] = module
-            else:
-                # `from a import b` → 名字 `b` 绑到 `a` 里
-                bindings.from_imports[local] = (module, original)
+        if imp.local_names:
+            for original, local in zip(imp.names, imp.local_names, strict=True):
+                bindings.from_imports[local] = (imp.module, original)
+        else:
+            local = imp.names[0]
+            bindings.plain[local] = local if local == imp.module.split(".")[0] else imp.module
     return bindings
 
 
@@ -147,6 +133,19 @@ class EdgeResolver:
         self._index = index
         self._bindings = bindings
 
+    def _lookup(self, name: str, kind: EdgeKind) -> tuple[str, int] | None:
+        """兼容 src 布局，保留真实全名。两个路径都存在时放弃猜测。"""
+        ids = [i for q in (name, f"src.{name}") for i in self._index.by_qualname.get(q, ())]
+        if len(ids) != 1:
+            return None
+        target = ids[0]
+        actual = self._index.kinds[target]
+        if kind is EdgeKind.CALL and actual in {"module", "property"}:
+            return None
+        if kind is EdgeKind.IMPORTS and actual != "module":
+            return None
+        return self._index.qualname_by_id[target], target
+
     def resolve(self, edge: ParsedEdge, src_module: str | None) -> tuple[str, int] | None:
         """解析边的目标，返回 `(qualname, symbol_id)`；解不出来返回 None。
 
@@ -155,14 +154,13 @@ class EdgeResolver:
         `dst_symbol_id`（库里的行）必须指向同一个东西，否则读边的人会看到
         「名字是 A、指向的却是 B」。
         """
-        if edge.kind is EdgeKind.CALL and edge.confidence < 1:
+        if edge.kind is EdgeKind.CALL and edge.confidence < 1 and not edge.dst_qualname:
             return None
         if edge.dst_qualname:
             # 解析器已经给出了全限定名——它是**更强的证据**。
             # 多义就留 NULL，绝不退回按短名猜：短名在全项目里撞车极多
             # （`_provider` 在几十个类里都有），猜错会造出假边。
-            found = self._index.unique(edge.dst_qualname)
-            return (edge.dst_qualname, found) if found is not None else None
+            return self._lookup(edge.dst_qualname, edge.kind)
 
         name = edge.dst_name
         if not name:
@@ -171,8 +169,7 @@ class EdgeResolver:
         if edge.kind is EdgeKind.IMPORTS:
             # import 边的目标是**模块**——模块在 `symbol` 表里有一条 kind='module' 的行，
             # 解析到它之后，「模块依赖分析」（§2.2-3）才是真的图而不是字符串列表。
-            found = self._index.unique(name)
-            return (name, found) if found is not None else None
+            return self._lookup(name, edge.kind)
 
         local_name, _, rest = name.partition(".")
 
@@ -187,12 +184,16 @@ class EdgeResolver:
         if edge.kind is EdgeKind.REFERENCES:
             order = head_candidates + chain_candidates
         else:
-            order = chain_candidates + head_candidates
+            order = (
+                chain_candidates
+                if edge.kind is EdgeKind.CALL
+                else chain_candidates + head_candidates
+            )
 
         for candidate in order:
-            found = self._index.unique(candidate)
+            found = self._lookup(candidate, edge.kind)
             if found is not None:
-                return candidate, found
+                return found
 
         if not rest:
             # 裸名字：同模块的模块级函数/类/常量。
@@ -238,6 +239,8 @@ def write_edges(
         resolved = resolver.resolve(edge, src_module)
         dst_id = resolved[1] if resolved else None
         dst_qualname = resolved[0] if resolved else edge.dst_qualname
+        if not resolved and edge.kind is EdgeKind.CALL and edge.confidence < 1:
+            dst_qualname = None
 
         key = (src_id, dst_qualname, edge.dst_name, str(edge.kind), edge.lineno)
         if key in seen:
