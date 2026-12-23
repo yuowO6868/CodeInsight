@@ -1,0 +1,1727 @@
+[
+  {
+    "id": "python-execution",
+    "title": "程序怎样执行：从源文件到结果",
+    "group": "Python",
+    "aliases": [
+      "Python",
+      "程序执行",
+      "解释器",
+      "源代码"
+    ],
+    "summary": "读完这一篇，你能分清一个 Python 文件被运行时和被导入时各自会发生什么，并能在项目里找到真正的入口。",
+    "prerequisites": [],
+    "related": [
+      "python-modules",
+      "python-functions"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "byte-python",
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/python/python-execution.md"
+  },
+  {
+    "id": "python-values",
+    "title": "变量、值与类型",
+    "group": "Python",
+    "aliases": [
+      "变量",
+      "数据类型",
+      "Python类型",
+      "赋值"
+    ],
+    "summary": "读完这一篇，你能说清一次赋值到底做了什么，并判断改一个名字会不会动到另一个。",
+    "prerequisites": [],
+    "related": [
+      "python-containers",
+      "python-functions"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "byte-python",
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/python/python-values.md"
+  },
+  {
+    "id": "python-control-flow",
+    "title": "条件与循环：程序怎样选择下一步",
+    "group": "Python",
+    "aliases": [
+      "条件判断",
+      "循环",
+      "if",
+      "for循环",
+      "while循环"
+    ],
+    "summary": "读完这一篇，你能把\"跳过一条\"和\"结束整个循环\"写对，并说清一段代码为什么会走这条分支。",
+    "prerequisites": [
+      "python-values"
+    ],
+    "related": [
+      "python-functions",
+      "python-containers"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "byte-python",
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/python/python-control-flow.md"
+  },
+  {
+    "id": "python-functions",
+    "title": "函数、参数与返回值",
+    "group": "Python",
+    "aliases": [
+      "函数",
+      "Python函数",
+      "函数参数",
+      "参数",
+      "返回值"
+    ],
+    "summary": "函数算出了数，屏幕也显示了数，调用者却拿到了 None。这篇从这个现象出发，分清参数、返回值与屏幕输出，并学会沿调用处读懂一个函数。",
+    "prerequisites": [
+      "python-values"
+    ],
+    "related": [
+      "python-modules",
+      "python-annotations",
+      "js-functions"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "byte-python",
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/python/python-functions.md"
+  },
+  {
+    "id": "python-containers",
+    "title": "列表、元组、字典与集合",
+    "group": "Python",
+    "aliases": [
+      "列表",
+      "字典",
+      "元组",
+      "集合",
+      "Python容器"
+    ],
+    "summary": "学完这一篇，你能用列表记账、用字典按名字取值、用元组打包一条记录、用集合去重，也能判断眼前这件事该用哪种容器。",
+    "prerequisites": [
+      "python-values"
+    ],
+    "related": [
+      "python-control-flow",
+      "python-functions"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "byte-python",
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/python/python-containers.md"
+  },
+  {
+    "id": "python-classes",
+    "title": "类、对象与继承",
+    "group": "Python",
+    "aliases": [
+      "类",
+      "对象",
+      "Python类",
+      "继承"
+    ],
+    "summary": "学完这一篇，你能写出一个带状态的类，分清实例属性和类属性，并用继承和 super() 复用已有行为。",
+    "prerequisites": [
+      "python-functions"
+    ],
+    "related": [
+      "abstract-base",
+      "dependency-injection"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "byte-python",
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/python/python-classes.md"
+  },
+  {
+    "id": "python-modules",
+    "title": "模块、包与导入",
+    "group": "Python",
+    "aliases": [
+      "模块",
+      "Python导入",
+      "import",
+      "包"
+    ],
+    "summary": "学完这一篇，你能把代码拆成几个文件，用 import 正确接起来，并看懂模块入口、包和循环导入报错。",
+    "prerequisites": [
+      "python-functions"
+    ],
+    "related": [
+      "python-execution",
+      "python-classes"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "byte-python",
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/python/python-modules.md"
+  },
+  {
+    "id": "python-exceptions",
+    "title": "异常与错误处理",
+    "group": "Python",
+    "aliases": [
+      "异常",
+      "try",
+      "except",
+      "错误处理"
+    ],
+    "summary": "文件不存在、输入不是数字，这类失败不该让程序甩出一屏报错就退出。读完这一篇，你能判断错误该在哪一层被接住。",
+    "prerequisites": [
+      "python-functions"
+    ],
+    "related": [
+      "context-manager",
+      "retry-idempotency"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "byte-python",
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/python/python-exceptions.md"
+  },
+  {
+    "id": "python-files",
+    "title": "文件、路径与资源生命周期",
+    "group": "Python",
+    "aliases": [
+      "文件读写",
+      "文件路径",
+      "Path",
+      "文件句柄"
+    ],
+    "summary": "文件操作只要盯住三件事：路径找对、编码对上、用完关掉。读完这一篇，你能用 Path 和 with 把这三件事各跑一遍。",
+    "prerequisites": [
+      "python-exceptions"
+    ],
+    "related": [
+      "context-manager",
+      "file-lock"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "byte-python",
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/python/python-files.md"
+  },
+  {
+    "id": "python-annotations",
+    "title": "类型注解：把接口约定写出来",
+    "group": "Python",
+    "aliases": [
+      "类型注解",
+      "typing",
+      "类型提示"
+    ],
+    "summary": "类型注解写给读代码的人和静态检查工具看，运行时的 Python 不会替你检查。读完这一篇，你能给函数和容器写注解，也知道它拦不住什么。",
+    "prerequisites": [
+      "python-functions",
+      "python-containers"
+    ],
+    "related": [
+      "ts-types",
+      "abstract-base"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/python/python-annotations.md"
+  },
+  {
+    "id": "web-client-server",
+    "title": "浏览器、前端与后端",
+    "group": "Web 基础",
+    "aliases": [
+      "前端",
+      "后端",
+      "浏览器",
+      "客户端",
+      "服务端"
+    ],
+    "summary": "学完这一篇，你能说清一次点击在浏览器和服务器之间走了哪几步，并在 Network 面板里看到那次请求的请求行和状态码。",
+    "prerequisites": [],
+    "related": [
+      "web-http",
+      "web-api",
+      "js-fetch"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/web/web-client-server.md"
+  },
+  {
+    "id": "web-html",
+    "title": "HTML：页面的结构与语义",
+    "group": "Web 基础",
+    "aliases": [
+      "HTML",
+      "标签",
+      "HTML元素",
+      "语义化"
+    ],
+    "summary": "学完这一篇，你能从空文件写出一个能双击打开的留言板页面，并说清每个标签为什么是它而不是 div。",
+    "prerequisites": [
+      "web-client-server"
+    ],
+    "related": [
+      "web-css",
+      "js-dom",
+      "react-components"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/web/web-html.md"
+  },
+  {
+    "id": "web-css",
+    "title": "CSS 选择器、层叠与盒模型",
+    "group": "Web 基础",
+    "aliases": [
+      "CSS",
+      "选择器",
+      "盒模型",
+      "层叠"
+    ],
+    "summary": "学完这一篇，你能用选择器改页面外观，判断两条冲突规则谁生效，并量出一个盒子实际占多宽。",
+    "prerequisites": [
+      "web-html"
+    ],
+    "related": [
+      "web-layout"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/web/web-css.md"
+  },
+  {
+    "id": "web-layout",
+    "title": "Flex、Grid 与响应式布局",
+    "group": "Web 基础",
+    "aliases": [
+      "Flex",
+      "Grid",
+      "响应式",
+      "布局"
+    ],
+    "summary": "学完这一篇，你能把留言板排成三行一列，再改成侧栏加主区，并让窄屏自动换排法。",
+    "prerequisites": [
+      "web-css"
+    ],
+    "related": [
+      "react-components"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/web/web-layout.md"
+  },
+  {
+    "id": "web-http",
+    "title": "HTTP 请求与响应",
+    "group": "Web 基础",
+    "aliases": [
+      "HTTP",
+      "状态码",
+      "请求响应",
+      "HTTP请求",
+      "HTTP响应"
+    ],
+    "summary": "学完这一篇，你能把一次留言板请求拆成请求行、请求头、请求体和响应，并判断 200 背后业务到底成没成。",
+    "prerequisites": [
+      "web-client-server"
+    ],
+    "related": [
+      "web-api",
+      "js-fetch",
+      "retry-idempotency"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/web/web-http.md"
+  },
+  {
+    "id": "web-api",
+    "title": "URL、JSON 与 API 契约",
+    "group": "Web 基础",
+    "aliases": [
+      "URL",
+      "JSON",
+      "API",
+      "接口契约"
+    ],
+    "summary": "学完这一篇，你能为留言板写出请求和响应的契约，分清路径参数与查询参数，并在改字段时判断哪些客户端会坏。",
+    "prerequisites": [
+      "web-http"
+    ],
+    "related": [
+      "ts-interfaces",
+      "structured-logging"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/web/web-api.md"
+  },
+  {
+    "id": "js-values",
+    "title": "JavaScript 的变量与值",
+    "group": "JavaScript",
+    "aliases": [
+      "JavaScript",
+      "let",
+      "const",
+      "JS变量"
+    ],
+    "summary": "读完这一篇，你能说清 const 究竟锁住了什么，也能亲手跑出 typeof null 和 0.1 + 0.2 这些结果。",
+    "prerequisites": [],
+    "related": [
+      "js-functions",
+      "js-objects",
+      "react-state"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/js/js-values.md"
+  },
+  {
+    "id": "js-functions",
+    "title": "JavaScript 函数、作用域与闭包",
+    "group": "JavaScript",
+    "aliases": [
+      "JavaScript函数",
+      "作用域",
+      "闭包",
+      "箭头函数",
+      "函数",
+      "函数参数",
+      "参数",
+      "返回值"
+    ],
+    "summary": "学完这一篇，你能写出一个计数器闭包，分清普通函数和箭头函数的 this，也能看懂回调为什么拿到旧值。",
+    "prerequisites": [
+      "js-values"
+    ],
+    "related": [
+      "python-functions",
+      "react-effects",
+      "js-events-loop"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/js/js-functions.md"
+  },
+  {
+    "id": "js-objects",
+    "title": "对象、数组与不可变更新",
+    "group": "JavaScript",
+    "aliases": [
+      "JS对象",
+      "JS数组",
+      "展开语法",
+      "不可变更新"
+    ],
+    "summary": "学完这一篇，你能用 map、filter、find 把留言列表变成界面要的样子，并且改一条留言时不碰原数组。",
+    "prerequisites": [
+      "js-values",
+      "js-functions"
+    ],
+    "related": [
+      "react-state",
+      "ts-interfaces"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/js/js-objects.md"
+  },
+  {
+    "id": "js-modules",
+    "title": "JavaScript 模块与 import/export",
+    "group": "JavaScript",
+    "aliases": [
+      "JS模块",
+      "ESM",
+      "export",
+      "JavaScript导入",
+      "模块",
+      "import",
+      "包"
+    ],
+    "summary": "学完这一篇，你能把留言板拆成 store.js 和 main.js，用 export 和 import 拼回去，还能看懂导入拿到的为什么是绑定。",
+    "prerequisites": [
+      "js-functions"
+    ],
+    "related": [
+      "python-modules",
+      "react-components",
+      "state-lifecycle"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/js/js-modules.md"
+  },
+  {
+    "id": "js-dom",
+    "title": "DOM 与事件：点击怎样变成行为",
+    "group": "JavaScript",
+    "aliases": [
+      "DOM",
+      "事件",
+      "事件监听",
+      "事件冒泡"
+    ],
+    "summary": "学完这一篇，你能用 JavaScript 读取输入框的内容，往列表里加一条留言，再让删除按钮自己找到要删的那一项。",
+    "prerequisites": [
+      "web-html",
+      "js-functions"
+    ],
+    "related": [
+      "react-events",
+      "web-api"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/js/js-dom.md"
+  },
+  {
+    "id": "js-async",
+    "title": "Promise 与 async/await",
+    "group": "JavaScript",
+    "aliases": [
+      "Promise",
+      "async/await",
+      "JavaScript异步",
+      "await"
+    ],
+    "summary": "学完这一篇，你能把三层嵌套的回调改成一段 async 函数，并分清什么时候该并发、什么时候必须排队。",
+    "prerequisites": [
+      "js-functions",
+      "web-http"
+    ],
+    "related": [
+      "js-fetch",
+      "js-events-loop",
+      "async"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/js/js-async.md"
+  },
+  {
+    "id": "js-fetch",
+    "title": "网络请求、取消与失败处理",
+    "group": "JavaScript",
+    "aliases": [
+      "fetch",
+      "AbortController",
+      "请求取消",
+      "网络错误"
+    ],
+    "summary": "学完这一篇，你能把一次请求的失败拆成四层分别处理，并在用户切换频道时取消或丢弃迟到的旧结果。",
+    "prerequisites": [
+      "js-async",
+      "web-http"
+    ],
+    "related": [
+      "retry-idempotency",
+      "react-effects"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/js/js-fetch.md"
+  },
+  {
+    "id": "js-events-loop",
+    "title": "事件循环、任务与微任务",
+    "group": "JavaScript",
+    "aliases": [
+      "事件循环",
+      "微任务",
+      "宏任务",
+      "event loop"
+    ],
+    "summary": "学完这一篇，你能拿到一段混着 setTimeout 和 Promise 的代码，逐行说出真实输出顺序，并解释页面为什么会卡住。",
+    "prerequisites": [
+      "js-async"
+    ],
+    "related": [
+      "react-state",
+      "thread-pool"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/js/js-events-loop.md"
+  },
+  {
+    "id": "ts-types",
+    "title": "TypeScript 的类型注解与推断",
+    "group": "TypeScript",
+    "aliases": [
+      "TypeScript",
+      "TS",
+      "类型推断",
+      "TS类型"
+    ],
+    "summary": "读完这一篇，你能给留言板的数据和函数写上类型，也能分清 any 和 unknown 该用哪个。",
+    "prerequisites": [
+      "js-values"
+    ],
+    "related": [
+      "ts-unions",
+      "python-annotations"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "typescript"
+    ],
+    "dialect": null,
+    "file": "articles/ts/ts-types.md"
+  },
+  {
+    "id": "ts-unions",
+    "title": "联合类型与类型收窄",
+    "group": "TypeScript",
+    "aliases": [
+      "联合类型",
+      "类型收窄",
+      "判别联合"
+    ],
+    "summary": "读完这一篇，你能用联合类型写出加载留言的三种状态，并让 TypeScript 检查你有没有漏掉一种。",
+    "prerequisites": [
+      "ts-types"
+    ],
+    "related": [
+      "ts-nullability",
+      "react-state"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "typescript"
+    ],
+    "dialect": null,
+    "file": "articles/ts/ts-unions.md"
+  },
+  {
+    "id": "ts-interfaces",
+    "title": "interface、type 与结构契约",
+    "group": "TypeScript",
+    "aliases": [
+      "interface",
+      "type",
+      "接口类型",
+      "结构类型"
+    ],
+    "summary": "读完这一篇，你能用 interface 或 type 描述留言，知道两者何时能换、何时不能，也明白运行时数据为什么可能不守约定。",
+    "prerequisites": [
+      "ts-types",
+      "web-api"
+    ],
+    "related": [
+      "ts-generics",
+      "ts-react"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "typescript"
+    ],
+    "dialect": null,
+    "file": "articles/ts/ts-interfaces.md"
+  },
+  {
+    "id": "ts-generics",
+    "title": "泛型：保留输入与输出的类型关系",
+    "group": "TypeScript",
+    "aliases": [
+      "泛型",
+      "Generic",
+      "泛型函数"
+    ],
+    "summary": "读完这一篇，你能把取首项的 first 写成泛型，让调用方拿到 Message，而不是 any。",
+    "prerequisites": [
+      "ts-interfaces"
+    ],
+    "related": [
+      "ts-nullability"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "typescript"
+    ],
+    "dialect": null,
+    "file": "articles/ts/ts-generics.md"
+  },
+  {
+    "id": "ts-nullability",
+    "title": "可选字段、null 与安全访问",
+    "group": "TypeScript",
+    "aliases": [
+      "null",
+      "undefined",
+      "可选链",
+      "空值合并"
+    ],
+    "summary": "读完这一篇，你能分清 undefined、null 和空字符串，并在接口边界把它们收成页面能直接用的确定值。",
+    "prerequisites": [
+      "ts-types"
+    ],
+    "related": [
+      "ts-unions",
+      "web-api"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "typescript"
+    ],
+    "dialect": null,
+    "file": "articles/ts/ts-nullability.md"
+  },
+  {
+    "id": "ts-react",
+    "title": "为 React props 与事件声明类型",
+    "group": "TypeScript",
+    "aliases": [
+      "React类型",
+      "Props类型",
+      "TSX"
+    ],
+    "summary": "读完这一篇，你能给 Button 和 MessageItem 写出准确的 props、children 与事件类型，并看懂 tsc 报的 JSX 错误。",
+    "prerequisites": [
+      "ts-interfaces",
+      "react-props"
+    ],
+    "related": [
+      "react-events"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "typescript",
+      "react"
+    ],
+    "dialect": null,
+    "file": "articles/ts/ts-react.md"
+  },
+  {
+    "id": "react-components",
+    "title": "React 组件与 JSX",
+    "group": "React",
+    "aliases": [
+      "React",
+      "组件",
+      "JSX",
+      "React组件"
+    ],
+    "summary": "学完这一篇，你能用 Vite 建一个 React 项目，写出自己的组件，并看懂 JSX 被编译成了什么。",
+    "prerequisites": [
+      "web-html",
+      "js-functions"
+    ],
+    "related": [
+      "react-props",
+      "react-state",
+      "ts-react"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "react"
+    ],
+    "dialect": null,
+    "file": "articles/react/react-components.md"
+  },
+  {
+    "id": "react-props",
+    "title": "Props：组件之间怎样传数据",
+    "group": "React",
+    "aliases": [
+      "props",
+      "组件参数",
+      "属性传递"
+    ],
+    "summary": "学完这一篇，你能把作者、内容和删除动作从父组件传给子组件，也能判断什么时候该继续传、什么时候该换个结构。",
+    "prerequisites": [
+      "react-components"
+    ],
+    "related": [
+      "react-lifting",
+      "ts-react"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "react"
+    ],
+    "dialect": null,
+    "file": "articles/react/react-props.md"
+  },
+  {
+    "id": "react-state",
+    "title": "State、重新渲染与状态快照",
+    "group": "React",
+    "aliases": [
+      "state",
+      "useState",
+      "React state",
+      "重新渲染"
+    ],
+    "summary": "学完这一篇，你能用 useState 保存输入框和留言列表，弄清 setX 之后为什么读不到新值，也躲开数组原地修改的坑。",
+    "prerequisites": [
+      "react-props",
+      "js-objects"
+    ],
+    "related": [
+      "react-events",
+      "react-lifting",
+      "js-events-loop",
+      "state-lifecycle"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "react"
+    ],
+    "dialect": null,
+    "file": "articles/react/react-state.md"
+  },
+  {
+    "id": "react-events",
+    "title": "事件处理与受控输入",
+    "group": "React",
+    "aliases": [
+      "受控输入",
+      "onChange",
+      "React事件",
+      "输入框",
+      "事件"
+    ],
+    "summary": "学完这一篇，你能分清传函数和调用函数，做出受控输入框，用表单提交留言，并看懂定时器里读到旧 state 的原因。",
+    "prerequisites": [
+      "react-state",
+      "js-dom"
+    ],
+    "related": [
+      "js-fetch",
+      "web-http"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "react"
+    ],
+    "dialect": null,
+    "file": "articles/react/react-events.md"
+  },
+  {
+    "id": "react-lists",
+    "title": "条件渲染、列表与 key",
+    "group": "React",
+    "aliases": [
+      "条件渲染",
+      "列表渲染",
+      "key"
+    ],
+    "summary": "学完这一篇，你能把加载、失败和空结果分开显示，也能用稳定的消息 id 做 key，不让输入框的内容跟着位置乱跑。",
+    "prerequisites": [
+      "react-state",
+      "js-objects"
+    ],
+    "related": [
+      "react-components"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "react"
+    ],
+    "dialect": null,
+    "file": "articles/react/react-lists.md"
+  },
+  {
+    "id": "react-effects",
+    "title": "Effect、依赖与清理",
+    "group": "React",
+    "aliases": [
+      "Effect",
+      "useEffect",
+      "副作用",
+      "依赖数组"
+    ],
+    "summary": "学完这一篇，你能用 Effect 同步窗口、请求和页面标题，并在项目切换或组件卸载时把上一次同步清理干净。",
+    "prerequisites": [
+      "react-state",
+      "js-async"
+    ],
+    "related": [
+      "react-hooks",
+      "js-fetch"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "react"
+    ],
+    "dialect": null,
+    "file": "articles/react/react-effects.md"
+  },
+  {
+    "id": "react-hooks",
+    "title": "Hooks 的调用规则与组合",
+    "group": "React",
+    "aliases": [
+      "Hook",
+      "Hooks",
+      "自定义Hook",
+      "use开头函数"
+    ],
+    "summary": "学完这一篇，你能守住 Hook 的调用顺序，写出一个自定义 Hook，并说清两个组件各自调用它时为什么不会共享状态。",
+    "prerequisites": [
+      "react-state",
+      "react-effects"
+    ],
+    "related": [
+      "react-lifting"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "react"
+    ],
+    "dialect": null,
+    "file": "articles/react/react-hooks.md"
+  },
+  {
+    "id": "react-lifting",
+    "title": "状态提升与 Context",
+    "group": "React",
+    "aliases": [
+      "状态提升",
+      "Context",
+      "共享状态",
+      "单一事实来源"
+    ],
+    "summary": "学完这一篇，你能把兄弟组件共用的状态交给父级保管，并在层级很深时用 Context 取值，而不是复制第二份状态。",
+    "prerequisites": [
+      "react-props",
+      "react-state"
+    ],
+    "related": [
+      "web-api"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "react"
+    ],
+    "dialect": null,
+    "file": "articles/react/react-lifting.md"
+  },
+  {
+    "id": "sql-database",
+    "title": "SQL 是什么：数据库、表、行与列",
+    "group": "SQL",
+    "aliases": [
+      "SQL",
+      "数据库",
+      "数据表",
+      "表",
+      "关系型数据库"
+    ],
+    "summary": "SQL 是向关系型数据库表达数据操作的语言。这篇从一张商品表出发，观察数据怎样写入、筛选，再用订单表看懂两张表如何关联。",
+    "prerequisites": [],
+    "related": [
+      "sql-select",
+      "sql-constraints",
+      "sql-transactions",
+      "web-api"
+    ],
+    "concept_ids": [
+      "db-transaction",
+      "orm"
+    ],
+    "source_ids": [
+      "sqlite",
+      "postgres"
+    ],
+    "dialect": "SQLite 3",
+    "file": "articles/sql/sql-database.md"
+  },
+  {
+    "id": "sql-select",
+    "title": "SELECT：查询、筛选与排序",
+    "group": "SQL",
+    "aliases": [
+      "SELECT",
+      "WHERE",
+      "ORDER BY",
+      "SQL查询",
+      "筛选"
+    ],
+    "summary": "学完这一篇，你能把一句中文问题拆成从哪张表、留哪些行、看哪些列、怎么排，再拼成一条能跑的 SELECT。",
+    "prerequisites": [
+      "sql-database"
+    ],
+    "related": [
+      "sql-indexes",
+      "sql-joins"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "postgres"
+    ],
+    "dialect": "PostgreSQL",
+    "file": "articles/sql/sql-select.md"
+  },
+  {
+    "id": "sql-writes",
+    "title": "INSERT、UPDATE 与 DELETE",
+    "group": "SQL",
+    "aliases": [
+      "INSERT",
+      "UPDATE",
+      "DELETE",
+      "SQL增删改"
+    ],
+    "summary": "学完这一篇，你能新增、修改、删除商品，并且在动手前先用查询确认目标行，避免一条漏写 WHERE 的语句改掉整张表。",
+    "prerequisites": [
+      "sql-select"
+    ],
+    "related": [
+      "sql-transactions",
+      "retry-idempotency"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "postgres"
+    ],
+    "dialect": "PostgreSQL",
+    "file": "articles/sql/sql-writes.md"
+  },
+  {
+    "id": "sql-constraints",
+    "title": "主键、外键与数据约束",
+    "group": "SQL",
+    "aliases": [
+      "主键",
+      "外键",
+      "约束",
+      "PRIMARY KEY",
+      "FOREIGN KEY"
+    ],
+    "summary": "学完这一篇，你能给表加上主键、唯一、非空、取值范围和外键，让违规写入在数据库这一层就被拒绝。",
+    "prerequisites": [
+      "sql-database"
+    ],
+    "related": [
+      "sql-joins",
+      "sql-transactions"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "postgres"
+    ],
+    "dialect": "PostgreSQL",
+    "file": "articles/sql/sql-constraints.md"
+  },
+  {
+    "id": "sql-joins",
+    "title": "JOIN：关联多张表",
+    "group": "SQL",
+    "aliases": [
+      "JOIN",
+      "关联查询",
+      "LEFT JOIN",
+      "INNER JOIN"
+    ],
+    "summary": "学完这一篇，你能把订单、用户、商品按编号连起来查，知道 INNER JOIN 和 LEFT JOIN 各留下哪些行，也能看出关联条件写错后多出来的行。",
+    "prerequisites": [
+      "sql-constraints",
+      "sql-select"
+    ],
+    "related": [
+      "sql-aggregate",
+      "orm"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "postgres"
+    ],
+    "dialect": "PostgreSQL",
+    "file": "articles/sql/sql-joins.md"
+  },
+  {
+    "id": "sql-aggregate",
+    "title": "聚合与 GROUP BY",
+    "group": "SQL",
+    "aliases": [
+      "GROUP BY",
+      "聚合",
+      "COUNT",
+      "SUM",
+      "HAVING"
+    ],
+    "summary": "学完这一篇，你能用 COUNT、SUM 等函数把整表订单压成几个数，再按用户分组算出每个人花了多少。",
+    "prerequisites": [
+      "sql-select",
+      "sql-joins"
+    ],
+    "related": [
+      "sql-indexes"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "postgres"
+    ],
+    "dialect": "PostgreSQL",
+    "file": "articles/sql/sql-aggregate.md"
+  },
+  {
+    "id": "sql-transactions",
+    "title": "事务：让多步数据库修改共同完成",
+    "group": "SQL",
+    "aliases": [
+      "SQL事务",
+      "COMMIT",
+      "ROLLBACK",
+      "BEGIN",
+      "原子性"
+    ],
+    "summary": "学完这一篇，你能把扣库存和写订单放进同一个事务，中途失败时让两边的数据一起回到原样。",
+    "prerequisites": [
+      "sql-writes",
+      "sql-constraints"
+    ],
+    "related": [
+      "db-transaction",
+      "retry-idempotency",
+      "file-lock"
+    ],
+    "concept_ids": [
+      "db-transaction"
+    ],
+    "source_ids": [
+      "postgres"
+    ],
+    "dialect": "PostgreSQL",
+    "file": "articles/sql/sql-transactions.md"
+  },
+  {
+    "id": "sql-indexes",
+    "title": "索引与查询代价",
+    "group": "SQL",
+    "aliases": [
+      "数据库索引",
+      "SQL索引",
+      "EXPLAIN",
+      "查询计划"
+    ],
+    "summary": "学完这一篇，你能用 EXPLAIN QUERY PLAN 看出查询有没有走索引，并判断一张表该不该加索引。",
+    "prerequisites": [
+      "sql-select"
+    ],
+    "related": [
+      "sql-aggregate",
+      "connection-pool"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "postgres"
+    ],
+    "dialect": "PostgreSQL",
+    "file": "articles/sql/sql-indexes.md"
+  },
+  {
+    "id": "jwt",
+    "title": "JWT：可验证的令牌",
+    "group": "工程概念",
+    "aliases": [
+      "JWT",
+      "jwt",
+      "令牌",
+      "签名令牌"
+    ],
+    "summary": "读完这一篇，你能拆开一段 JWT，看清签名在验什么、载荷为什么是明文，以及令牌撤不回来时你要付什么代价。",
+    "prerequisites": [],
+    "related": [
+      "session",
+      "web-http"
+    ],
+    "concept_ids": [
+      "jwt"
+    ],
+    "source_ids": [
+      "pyjwt",
+      "fastapi"
+    ],
+    "dialect": null,
+    "file": "articles/jwt/jwt.md"
+  },
+  {
+    "id": "session",
+    "title": "Session：把多次请求关联为会话",
+    "group": "工程概念",
+    "aliases": [
+      "session",
+      "会话",
+      "Cookie",
+      "cookie"
+    ],
+    "summary": "读完这一篇，你能说清 Cookie、session_id 和服务端会话如何配合，知道退出登录为什么立刻生效，以及什么时候该用会话而不是 JWT。",
+    "prerequisites": [],
+    "related": [
+      "jwt",
+      "web-http"
+    ],
+    "concept_ids": [
+      "session"
+    ],
+    "source_ids": [
+      "mdn",
+      "fastapi"
+    ],
+    "dialect": null,
+    "file": "articles/session/session.md"
+  },
+  {
+    "id": "redis-cache",
+    "title": "Redis 缓存：复用可以重建的结果",
+    "group": "工程概念",
+    "aliases": [
+      "Redis",
+      "Redis缓存",
+      "缓存"
+    ],
+    "summary": "读完这一篇，你能手写一个带过期时间的缓存，知道键里该放什么、TTL 怎么定，以及缓存失效时数据库为什么会被打垮。",
+    "prerequisites": [],
+    "related": [
+      "singleton-lazy",
+      "sql-indexes"
+    ],
+    "concept_ids": [
+      "redis-cache"
+    ],
+    "source_ids": [
+      "redis"
+    ],
+    "dialect": null,
+    "file": "articles/redis/redis-cache.md"
+  },
+  {
+    "id": "db-transaction",
+    "title": "数据库事务：一致完成状态转换",
+    "group": "工程概念",
+    "aliases": [
+      "数据库事务",
+      "事务",
+      "transaction"
+    ],
+    "summary": "读完这一篇，你能画出一次转账的事务边界，用 sqlite3 演示回滚，并判断哪些失败可以重试、哪些不能。",
+    "prerequisites": [],
+    "related": [
+      "sql-transactions",
+      "retry-idempotency",
+      "file-lock"
+    ],
+    "concept_ids": [
+      "db-transaction"
+    ],
+    "source_ids": [
+      "python",
+      "postgres"
+    ],
+    "dialect": null,
+    "file": "articles/db/db-transaction.md"
+  },
+  {
+    "id": "connection-pool",
+    "title": "连接池：复用连接并限制并发",
+    "group": "工程概念",
+    "aliases": [
+      "连接池",
+      "connection pool",
+      "连接复用"
+    ],
+    "summary": "学完这一篇，你能测出新建连接的成本，手写一个借还连接的小池子，并看懂池耗尽、泄漏和死连接各自意味着什么。",
+    "prerequisites": [],
+    "related": [
+      "orm",
+      "sql-indexes"
+    ],
+    "concept_ids": [
+      "connection-pool"
+    ],
+    "source_ids": [
+      "sqlalchemy"
+    ],
+    "dialect": null,
+    "file": "articles/connection/connection-pool.md"
+  },
+  {
+    "id": "orm",
+    "title": "ORM：对象与关系数据之间的映射",
+    "group": "工程概念",
+    "aliases": [
+      "ORM",
+      "SQLAlchemy",
+      "对象关系映射"
+    ],
+    "summary": "学完这一篇，你能看懂 ORM 把表映射成类、把行映射成对象的方式，认出循环里的 N+1 查询，并判断哪些查询该写回原生 SQL。",
+    "prerequisites": [],
+    "related": [
+      "sql-joins",
+      "db-transaction",
+      "connection-pool"
+    ],
+    "concept_ids": [
+      "orm"
+    ],
+    "source_ids": [
+      "sqlalchemy"
+    ],
+    "dialect": null,
+    "file": "articles/orm/orm.md"
+  },
+  {
+    "id": "async",
+    "title": "异步编程：等待期间让出执行机会",
+    "group": "工程概念",
+    "aliases": [
+      "异步",
+      "协程",
+      "async def",
+      "asyncio"
+    ],
+    "summary": "学完这一篇，你能用 asyncio 并发等待多个网络请求，看懂事件循环何时切换协程，并识别会堵死循环的阻塞调用。",
+    "prerequisites": [],
+    "related": [
+      "js-async",
+      "thread-pool"
+    ],
+    "concept_ids": [
+      "async"
+    ],
+    "source_ids": [
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/async/async.md"
+  },
+  {
+    "id": "thread-pool",
+    "title": "线程池：受控执行阻塞工作",
+    "group": "工程概念",
+    "aliases": [
+      "线程池",
+      "ThreadPoolExecutor",
+      "to_thread"
+    ],
+    "summary": "学完这一篇，你能用 ThreadPoolExecutor 提交并收集任务，把阻塞调用移出异步事件循环，并用锁保护多线程共享的计数器。",
+    "prerequisites": [],
+    "related": [
+      "async",
+      "file-lock"
+    ],
+    "concept_ids": [
+      "thread-pool"
+    ],
+    "source_ids": [
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/thread/thread-pool.md"
+  },
+  {
+    "id": "dependency-injection",
+    "title": "依赖注入：把需要的能力交进来",
+    "group": "工程概念",
+    "aliases": [
+      "依赖注入",
+      "DI",
+      "Depends"
+    ],
+    "summary": "学完这一篇，你能把数据库连接、时钟这类难替换的依赖交到调用方手里，并在测试里换掉它们。",
+    "prerequisites": [],
+    "related": [
+      "abstract-base",
+      "python-functions"
+    ],
+    "concept_ids": [
+      "dependency-injection"
+    ],
+    "source_ids": [
+      "fastapi"
+    ],
+    "dialect": null,
+    "file": "articles/dependency/dependency-injection.md"
+  },
+  {
+    "id": "config-env",
+    "title": "环境配置：把部署差异移出代码",
+    "group": "工程概念",
+    "aliases": [
+      "环境变量",
+      "环境配置",
+      "配置",
+      "dotenv"
+    ],
+    "summary": "学完这一篇，你能把地址、超时和密钥从代码里挪出去，让程序在配置缺失时立刻停下。",
+    "prerequisites": [],
+    "related": [
+      "structured-logging",
+      "python-annotations"
+    ],
+    "concept_ids": [
+      "config-env"
+    ],
+    "source_ids": [
+      "python",
+      "fastapi"
+    ],
+    "dialect": null,
+    "file": "articles/config/config-env.md"
+  },
+  {
+    "id": "structured-logging",
+    "title": "结构化日志：记录可以关联的事件",
+    "group": "工程概念",
+    "aliases": [
+      "结构化日志",
+      "日志",
+      "logging",
+      "trace id"
+    ],
+    "summary": "学完这一篇，你能让每条日志都带上请求 ID 和耗时，并把一次请求的多行记录串起来查。",
+    "prerequisites": [],
+    "related": [
+      "config-env",
+      "retry-idempotency"
+    ],
+    "concept_ids": [
+      "structured-logging"
+    ],
+    "source_ids": [
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/structured/structured-logging.md"
+  },
+  {
+    "id": "retry-idempotency",
+    "title": "重试与幂等：失败后怎样安全再来一次",
+    "group": "工程概念",
+    "aliases": [
+      "重试",
+      "幂等",
+      "retry",
+      "idempotency"
+    ],
+    "summary": "学完这一篇，你能分清哪些失败值得重试，并用幂等键让重试不会多写一条订单。",
+    "prerequisites": [],
+    "related": [
+      "db-transaction",
+      "web-http"
+    ],
+    "concept_ids": [
+      "retry-idempotency"
+    ],
+    "source_ids": [
+      "tenacity",
+      "postgres"
+    ],
+    "dialect": null,
+    "file": "articles/retry/retry-idempotency.md"
+  },
+  {
+    "id": "rate-limit",
+    "title": "限流：保护有限处理能力",
+    "group": "工程概念",
+    "aliases": [
+      "限流",
+      "rate limit",
+      "429",
+      "令牌桶"
+    ],
+    "summary": "学完这一篇，你能给接口加上限流，知道自己该按用户、IP 还是全局限额计数，也能看懂 429 响应。",
+    "prerequisites": [],
+    "related": [
+      "thread-pool",
+      "retry-idempotency"
+    ],
+    "concept_ids": [
+      "rate-limit"
+    ],
+    "source_ids": [
+      "mdn"
+    ],
+    "dialect": null,
+    "file": "articles/rate/rate-limit.md"
+  },
+  {
+    "id": "file-lock",
+    "title": "文件锁：协调对共享文件的访问",
+    "group": "工程概念",
+    "aliases": [
+      "文件锁",
+      "file lock",
+      "FileLock"
+    ],
+    "summary": "学完这一篇，你能看出并发写文件为什么会交错，会用 filelock 把一段写操作串起来，也知道它管不到哪些情况。",
+    "prerequisites": [],
+    "related": [
+      "python-files",
+      "db-transaction",
+      "context-manager"
+    ],
+    "concept_ids": [
+      "file-lock"
+    ],
+    "source_ids": [
+      "filelock",
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/file/file-lock.md"
+  },
+  {
+    "id": "context-manager",
+    "title": "上下文管理器：把进入与退出配对",
+    "group": "工程概念",
+    "aliases": [
+      "上下文管理器",
+      "with",
+      "contextmanager",
+      "资源清理"
+    ],
+    "summary": "学完这一篇，你能用 with 替掉手写的 try/finally，也能自己写上下文管理器，知道异常是怎么从 with 里出去的。",
+    "prerequisites": [],
+    "related": [
+      "python-exceptions",
+      "file-lock",
+      "db-transaction"
+    ],
+    "concept_ids": [
+      "context-manager"
+    ],
+    "source_ids": [
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/context/context-manager.md"
+  },
+  {
+    "id": "decorator",
+    "title": "装饰器：在定义时包装行为",
+    "group": "工程概念",
+    "aliases": [
+      "装饰器",
+      "decorator",
+      "@语法"
+    ],
+    "summary": "学完这一篇，你能写出装饰器，知道 @ 在什么时候执行，为什么必须加 functools.wraps，也能看懂框架里的路由注册。",
+    "prerequisites": [],
+    "related": [
+      "python-functions",
+      "singleton-lazy"
+    ],
+    "concept_ids": [
+      "decorator"
+    ],
+    "source_ids": [
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/decorator/decorator.md"
+  },
+  {
+    "id": "generator",
+    "title": "生成器：按需产生一串值",
+    "group": "工程概念",
+    "aliases": [
+      "生成器",
+      "generator",
+      "yield",
+      "惰性迭代"
+    ],
+    "summary": "读完这一篇，你能把一次性读入改成边读边处理，也知道生成器什么时候会失效。",
+    "prerequisites": [],
+    "related": [
+      "context-manager",
+      "async",
+      "python-containers"
+    ],
+    "concept_ids": [
+      "generator"
+    ],
+    "source_ids": [
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/generator/generator.md"
+  },
+  {
+    "id": "abstract-base",
+    "title": "抽象基类与协议：约定可以替换的能力",
+    "group": "工程概念",
+    "aliases": [
+      "抽象基类",
+      "ABC",
+      "Protocol",
+      "抽象接口"
+    ],
+    "summary": "读完这一篇，你能让上层代码只认一份接口，换存储时不再改调用方。",
+    "prerequisites": [],
+    "related": [
+      "dependency-injection",
+      "python-annotations"
+    ],
+    "concept_ids": [
+      "abstract-base"
+    ],
+    "source_ids": [
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/abstract/abstract-base.md"
+  },
+  {
+    "id": "singleton-lazy",
+    "title": "延迟初始化与缓存工厂",
+    "group": "工程概念",
+    "aliases": [
+      "延迟初始化",
+      "单例",
+      "singleton",
+      "lru_cache"
+    ],
+    "summary": "读完这一篇，你能把启动时建好的连接推迟到第一次调用，并知道它在多线程、多进程和测试里会在哪里失灵。",
+    "prerequisites": [],
+    "related": [
+      "redis-cache",
+      "dependency-injection"
+    ],
+    "concept_ids": [
+      "singleton-lazy"
+    ],
+    "source_ids": [
+      "python"
+    ],
+    "dialect": null,
+    "file": "articles/singleton/singleton-lazy.md"
+  },
+  {
+    "id": "event-bus",
+    "title": "事件总线：发布事件与订阅处理",
+    "group": "工程概念",
+    "aliases": [
+      "事件总线",
+      "event bus",
+      "信号",
+      "发布订阅"
+    ],
+    "summary": "读完这一篇，你能把保存留言后的一串直接调用改成订阅，并知道同步发布在顺序、异常和送达上给出的保证。",
+    "prerequisites": [],
+    "related": [
+      "structured-logging",
+      "retry-idempotency"
+    ],
+    "concept_ids": [
+      "event-bus"
+    ],
+    "source_ids": [
+      "blinker"
+    ],
+    "dialect": null,
+    "file": "articles/event/event-bus.md"
+  },
+  {
+    "id": "state-lifecycle",
+    "title": "列表刚才还在：状态与存储的生命周期",
+    "group": "工程实践",
+    "aliases": [
+      "HMR",
+      "状态丢失",
+      "刷新丢失",
+      "状态生命周期",
+      "持久化",
+      "浏览器存储"
+    ],
+    "summary": "列表突然变空，可能是数据真的丢了，也可能只是界面没有显示。这篇沿一次已经记录的事故，区分状态容器、界面可见性、刷新与持久化的边界。",
+    "prerequisites": [
+      "js-modules",
+      "react-state"
+    ],
+    "related": [
+      "react-effects",
+      "config-env",
+      "sql-database"
+    ],
+    "concept_ids": [],
+    "source_ids": [
+      "vite-hmr",
+      "react-identity",
+      "mdn-storage"
+    ],
+    "dialect": null,
+    "file": "articles/engineering/state-lifecycle.md"
+  }
+]

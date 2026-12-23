@@ -1,0 +1,51 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# 测试与工具缓存
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.pytest-tmp*/
+
+# CodeInsight 本地数据（索引库、评测原始响应、缓存）
+.ci/
+*.db
+*.db-wal
+*.db-shm
+eval/runs/
+eval/studies/raw/
+
+# 前端
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# 环境与密钥（.env.example 入库，.env 不入库）
+.env
+.env.*
+!.env.example
+
+# 本机 MCP 配置（含本机绝对路径与项目名，不入库；模板见 MCP.md）
+.mcp.json
+
+# 编辑器与系统
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+
+# 0015 真机验收夹具（本地临时）
+e2e/
+e2e_*.txt
+e2e_*.log
+
+# 本地文档与工作记录
+/docs/
