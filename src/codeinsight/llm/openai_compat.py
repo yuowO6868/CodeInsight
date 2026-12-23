@@ -162,7 +162,11 @@ class OpenAICompatProvider:
                 if choice.get("finish_reason"):
                     finish_reason = str(choice["finish_reason"])
 
-        yield StreamChunk(tool_calls=_finalize_tool_calls(pending), finish_reason=finish_reason)
+        # 流结束不等于模型完成，缺少结束标记时不能执行可能不完整的工具请求。
+        yield StreamChunk(
+            tool_calls=_finalize_tool_calls(pending),
+            finish_reason=finish_reason or "missing_finish_reason",
+        )
 
     # ── 内部 ──────────────────────────────────────────────────
 

@@ -132,6 +132,8 @@ uv run ci mcp --project demo
 
 | 变量 | 用途 |
 |---|---|
+| `CI_MAX_MODEL_TURNS` | 0 不额外限制总模型轮数。正数为硬上限，最后一轮关闭工具用于回答，设为 1 时无法主动查阅。Agent 根据取证进展提前收尾，默认最多查阅 32 轮、处理 40 次工具请求（含缓存命中），不占用默认的收尾和续写额度。 |
+| `CI_LLM_MAX_TOKENS` | Agent 单次请求输出上限，正整数，默认 4096。修改 .env 后重启后端。正文因 length 截断时关闭工具自动续写，最多额外请求两次，受总轮次限制。仍不完整时保留正文并提示，不作为完整问答进入后续上下文。 |
 | `CI_LLM_API_KEY` / `CI_LLM_BASE_URL` / `CI_LLM_MODEL` | 问答用的 OpenAI 兼容模型 |
 | `CI_EMBEDDING_API_KEY` / `..._BASE_URL` / `..._MODEL` / `..._DIM` | 语义检索（缺省硅基流动 bge-m3） |
 

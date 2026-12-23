@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,6 +23,7 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.deepseek.com/v1"
     llm_model: str = "deepseek-chat"
     llm_api_key: str = ""
+    llm_max_tokens: PositiveInt = 4096
     llm_timeout_s: float = 120.0
 
     # ── 嵌入（源文档 §3.2「语义检索：Embedding + BM25」）──

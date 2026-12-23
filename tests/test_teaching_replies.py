@@ -82,7 +82,7 @@ async def test_runtime_uses_bounded_note_and_original_question_without_extra_cal
     assert TEACHING_POLICY in system
     assert messages[0]["content"].splitlines()[0] == "SQL 是什么？"
     assert sum(message_bytes(m) for m in messages) <= limit
-    assert parameters == {"max_tokens": 2000, "temperature": 0.0}
+    assert parameters == {"max_tokens": 4096, "temperature": 0.0}
     assert store.history("1:c")[0] == {"role": "user", "content": "SQL 是什么？"}
     if limit == 24_000:
         assert "SELECT name" in messages[0]["content"]

@@ -179,6 +179,7 @@ def open_agent(
         budget=budget,
         config=config
         or RuntimeConfig(
+            max_tokens=conf.llm_max_tokens,
             max_model_turns=conf.max_model_turns,
             max_tool_calls_per_turn=conf.max_tool_calls_per_turn,
         ),
