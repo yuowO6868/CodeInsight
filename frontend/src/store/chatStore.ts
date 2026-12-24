@@ -15,7 +15,8 @@ import { activateWorkbench, suspendWorkbench, workbenchStore } from './workbench
 import * as conversationsApi from '../api/conversations'
 import { isMockMode } from '../api/dataSource'
 import type { Conversation, ConversationTurn, ReadingContext } from '../api/types'
-import { readLocal, writeLocal } from './persistence'
+import { readLocal, removeConversationLocal, writeLocal } from './persistence'
+import { conversationTreeStore } from './conversationTreeStore'
 import { hotState } from './hotState'
 
 type Set = (partial: Partial<ChatStore> | ((s: ChatStore) => Partial<ChatStore>)) => void
@@ -36,6 +37,12 @@ export function applySseEvent(
       return messages
     case 'delta':
       return patch((m) => ({ ...m, text: m.text + event.data.text }))
+    case 'commentary':
+      return patch((m) => {
+        const chunk = event.data.text
+        const text = chunk && m.text.endsWith(chunk) ? m.text.slice(0, -chunk.length) : m.text
+        return { ...m, text, commentary: chunk ? [...(m.commentary ?? []), chunk] : m.commentary }
+      })
     case 'tool': {
       const item: ToolTimelineItem = {
         name: event.data.name,
@@ -91,6 +98,8 @@ export function applySseEvent(
         knowledgeSources: event.data.knowledge_sources ?? [],
         learningEntries: event.data.learning_entries ?? [],
         learningTargets: event.data.learning_targets ?? [],
+        webSources: event.data.web_sources ?? [],
+        knowledgeLinks: event.data.knowledge_links ?? [],
         knowledgeError: event.data.knowledge_error,
         sourceHeadCommit: event.data.source_head_commit,
         exploration: event.data.exploration,
@@ -98,6 +107,8 @@ export function applySseEvent(
         responseKind: event.data.response_kind,
         evidenceReview: event.data.evidence_review,
         execution: event.data.execution ?? null,
+        commentary: event.data.commentary ?? m.commentary ?? [],
+        cognition: event.data.cognition ?? m.cognition,
       }))
     case 'error':
       // 只记录，不中断：契约保证 done 仍会来，由 done 统一收尾。
@@ -123,7 +134,7 @@ export function turnMessages(turn: ConversationTurn): ChatMessage[] {
     readingContext: turn.reading_context, error: turn.answer.error,
     tools: turn.answer.tools, evidence: turn.answer.evidence?.map(item => ({ ...item, concepts: item.concepts ?? item.concept_ids ?? [], lanes: item.lanes ?? [] })) }
   const event = { event: 'answer' as const, data: { facts: [], inferences: [], citations: [],
-    abstained: false, reason: '', incomplete: false, ...turn.answer, evidence: undefined } }
+    abstained: false, reason: '', incomplete: false, commentary: turn.answer.commentary, ...turn.answer, evidence: undefined } }
   return [user, ...applySseEvent([message], message.id, event)]
 }
 interface Client {
@@ -133,6 +144,20 @@ interface Client {
   retry?: { rid: string; question: string; reading: ReadingContext | null }
 }
 const browserApi = () => typeof window !== 'undefined' && !isMockMode
+function readWebEnabled(): boolean {
+  try {
+    return localStorage.getItem('ci.web.enabled') !== '0'
+  } catch {
+    return true
+  }
+}
+function readDevMode(): boolean {
+  try {
+    return localStorage.getItem('ci.dev.enabled') === '1'
+  } catch {
+    return false
+  }
+}
 export function createChatActions(set: Set, get: Get) {
   const clients = new Map<string, Client>()
   let active: Client | null = null
@@ -147,7 +172,8 @@ export function createChatActions(set: Set, get: Get) {
   const clientFor = (pid: number, cid: string) => {
     let client = clients.get(key(pid, cid))
     if (!client) {
-      const meta = get().conversations.find(c => c.id === cid && c.project_id === pid)
+      const meta = conversationTreeStore.getState().byProject[pid]?.find(c => c.id === cid)
+        ?? conversationTreeStore.getState().archivedByProject[pid]?.find(c => c.id === cid)
       client = { pid, cid, title: meta?.title ?? '新对话', archived: meta?.archived ?? false, messages: [], streaming: false, draft: '', controller: null, taskId: null, cursor: null }
       clients.set(key(pid, cid), client)
     }
@@ -173,7 +199,8 @@ export function createChatActions(set: Set, get: Get) {
         set({ projectId: null, conversationId: '', messages: [], draft: '', streaming: false,
           conversations: [], taskId: null, loading: false, _abortController: null, error: '',
           currentTitle: '新对话', currentArchived: false, nextCursor: null, turnsCursor: null,
-          search: '', allProjects: false, archived: false, focusRequest: null, find: '' })
+          search: '', allProjects: false, archived: false, focusRequest: null, find: '',
+          composing: true, composeProjectId: null, pendingConversationId: null })
       }
       set(s => ({ conversations: s.conversations.filter(c => c.project_id !== pid) }))
       try { localStorage.removeItem(`ci.activeConversation.${pid}`) } catch { /* 失效缓存不重新赋予项目身份。 */ }
@@ -181,22 +208,40 @@ export function createChatActions(set: Set, get: Get) {
     projectId: null, currentTitle: '新对话', currentArchived: false, listLoading: false, draft: '', error: '', loading: browserApi(), conversations: [] as Conversation[],
     nextCursor: null, turnsCursor: null, taskId: null, search: '', allProjects: false,
     archived: false, find: '', focusRequest: null,
+    composing: false, composeProjectId: null, pendingConversationId: null,
+    webEnabled: readWebEnabled(),
+    setWebEnabled: (value: boolean) => {
+      try { localStorage.setItem('ci.web.enabled', value ? '1' : '0') } catch { /* 本地偏好写入失败不影响本次会话。 */ }
+      set({ webEnabled: value })
+    },
+    devMode: readDevMode(),
+    setDevMode: (value: boolean) => {
+      try { localStorage.setItem('ci.dev.enabled', value ? '1' : '0') } catch { /* 本地偏好写入失败不影响本次会话。 */ }
+      set({ devMode: value })
+    },
     setDraft: (draft: string) => {
-      if (!active) return
-      active.draft = draft; set({ draft })
-      void writeLocal(`draft:${key(active.pid, active.cid)}`, draft)
+      if (active) {
+        active.draft = draft; set({ draft })
+        void writeLocal(`draft:${key(active.pid, active.cid)}`, draft)
+        return
+      }
+      if (!get().composing) return
+      set({ draft })
+      void writeLocal(`draft:compose:${get().composeProjectId ?? 'none'}`, draft)
     },
     setFind: (find: string) => set({ find }),
     searchConversations: (search: string, allProjects = false, archived = false) => {
       set({ search, allProjects, archived, conversations: [], nextCursor: null }); void get().refreshConversations()
     },
-    refreshConversations: async (more = false) => {
+    refreshConversations: async (more = false, silent = false) => {
       if (!browserApi() || get().projectId === null) return
       const token = ++searchGeneration
-      set({ listLoading: true })
+      // 后台轮询不切换 loading 行：每 2.5 秒插入/移除一次状态行会让左栏一直闪。
+      if (!silent) set({ listLoading: true })
       const s = get(), params = new URLSearchParams({ q: s.search, archived: String(s.archived), cursor: String(more ? s.nextCursor ?? 0 : 0) })
-      if (!more) params.set('limit', String(Math.min(100, Math.max(30, s.conversations.length))))
-      if (!s.allProjects) params.set('project_id', String(s.projectId))
+      if (!more) params.set('limit', String(Math.min(100, Math.max(s.search ? 30 : 60, s.conversations.length))))
+      // 会话按项目分组常显；只有搜索时，“全部项目”开关才决定检索范围。
+      if (s.search && !s.allProjects) params.set('project_id', String(s.projectId))
       try {
         const result = await conversationsApi.listConversations(params)
         if (token === searchGeneration) {
@@ -211,7 +256,8 @@ export function createChatActions(set: Set, get: Get) {
       const token = ++generation
       const client = clientFor(pid, cid)
       active = client
-      set({ projectId: pid, loading: browserApi(), error: '', find: '', focusRequest: focusRequest ?? null })
+      set({ projectId: pid, loading: browserApi(), error: '', find: '', focusRequest: focusRequest ?? null,
+        composing: false, composeProjectId: pid, pendingConversationId: null })
       sync(client); remember(pid, cid)
       if (!browserApi()) return
       await activateWorkbench(key(pid, cid))
@@ -224,6 +270,7 @@ export function createChatActions(set: Set, get: Get) {
         if (!client.controller) {
           const [result, meta] = await Promise.all([conversationsApi.getTurns(pid, cid), conversationsApi.getConversation(pid, cid)])
           client.title = meta.title; client.archived = meta.archived
+          conversationTreeStore.getState().patchLocal(pid, cid, { title: meta.title, archived: meta.archived })
           client.messages = result.items.flatMap(turnMessages)
           client.streaming = result.items.some(t => t.status === 'running')
           client.taskId = result.items.find(t => t.status === 'running')?.task_id ?? null
@@ -245,20 +292,73 @@ export function createChatActions(set: Set, get: Get) {
         }
         if (token === generation) { sync(client); set({ loading: false }); void conversationsApi.patchConversation(pid, cid, { mark_read: true }).catch(() => {}) }
       } catch (error) { if (token === generation) set({ loading: false, error: String(error) }) }
-      if (token === generation) void get().refreshConversations()
+    },
+    startCompose: (pid: number | null, options?: { preserveDraft?: boolean; fresh?: boolean }) => {
+      const preserve = Boolean(options?.preserveDraft)
+      const fresh = Boolean(options?.fresh)
+      const draft = preserve ? get().draft : ''
+      generation++
+      active = null
+      set({
+        projectId: pid, conversationId: '', messages: [], streaming: false, draft,
+        loading: false, error: '', currentTitle: '新对话', currentArchived: false,
+        taskId: null, _abortController: null, turnsCursor: null, focusRequest: null, find: '',
+        composing: true, composeProjectId: pid, pendingConversationId: null,
+      })
+      const token = generation
+      if (fresh) {
+        void writeLocal(`draft:compose:${pid ?? 'none'}`, '')
+        return
+      }
+      if (!preserve && pid !== null) {
+        void readLocal<string>(`draft:compose:${pid}`).then(saved => {
+          const current = get()
+          if (token === generation && current.composing && current.composeProjectId === pid && !current.draft
+            && typeof saved === 'string' && saved) {
+            set({ draft: saved })
+          }
+        })
+      }
+    },
+    setComposeProject: (pid: number | null) => {
+      if (!get().composing) return
+      set({ composeProjectId: pid, projectId: pid })
+      const draft = get().draft
+      if (pid !== null && draft) void writeLocal(`draft:compose:${pid}`, draft)
     },
     newConversation: async (pid: number) => {
-      const token = ++generation
-      const originProject = get().projectId
+      // 兼容旧调用：只进入空白启动界面，绝不在这里创建数据库记录。
+      get().startCompose(pid, { fresh: true })
+    },
+    clearActiveConversation: () => {
+      active = null; generation++
+      set({ conversationId: '', messages: [], streaming: false, draft: '', loading: false, taskId: null,
+        currentTitle: '新对话', currentArchived: false, _abortController: null, error: '',
+        composing: true, composeProjectId: get().projectId, pendingConversationId: null })
+    },
+    forgetConversation: async (pid: number, cid: string) => {
+      const client = clients.get(key(pid, cid))
+      if (client) { client.controller?.abort(); clients.delete(key(pid, cid)) }
+      if (active === client) {
+        active = null; generation++
+        set({ projectId: pid, conversationId: '', messages: [], streaming: false, draft: '', loading: false,
+          taskId: null, currentTitle: '新对话', currentArchived: false, _abortController: null, error: '',
+          composing: true, composeProjectId: pid, pendingConversationId: null })
+      }
       try {
-        const cid = browserApi() ? (await conversationsApi.createConversation(pid)).id : `conv-${crypto.randomUUID()}`
-        if (token !== generation || get().projectId !== originProject) return
-        await get().openConversation(pid, cid)
-        await get().refreshConversations()
-      } catch (error) { if (token === generation) set({ error: String(error) }) }
+        if (typeof localStorage !== 'undefined' && localStorage.getItem(`ci.activeConversation.${pid}`) === cid) {
+          localStorage.removeItem(`ci.activeConversation.${pid}`)
+        }
+      } catch { /* 失效缓存不影响删除结果 */ }
+      await removeConversationLocal(pid, cid)
     },
     updateConversation: async (cid: string, patch: Record<string, unknown>, pid = get().projectId!) => {
-      try { const meta = await conversationsApi.patchConversation(pid, cid, patch); const client = clients.get(key(pid, cid)); if (client) { client.title = meta.title; client.archived = meta.archived; sync(client) }; await get().refreshConversations() }
+      try {
+        const meta = await conversationsApi.patchConversation(pid, cid, patch)
+        const client = clients.get(key(pid, cid))
+        if (client) { client.title = meta.title; client.archived = meta.archived; sync(client) }
+        conversationTreeStore.getState().patchLocal(pid, cid, { title: meta.title, archived: meta.archived, pinned: meta.pinned, updated_at: meta.updated_at })
+      }
       catch (error) { set({ error: String(error) }) }
     },
     loadMore: async () => {
@@ -282,50 +382,101 @@ export function createChatActions(set: Set, get: Get) {
         sync(client)
       } catch (error) { if (active === client) set({ error: String(error) }) }
     },
-    switchProject: async (pid: number) => {
-      if (active?.pid === pid) return
-      if (browserApi()) suspendWorkbench()
+    activateProject: async (pid: number) => {
+      if (browserApi() && active?.pid === pid && get().projectId === pid && !get().composing) return
       let cid: string | null = null
       try { cid = typeof localStorage !== 'undefined' ? localStorage.getItem(`ci.activeConversation.${pid}`) : null } catch { /* 读取失败采用项目列表回退。 */ }
       if (!browserApi()) {
         const previous = [...clients.values()].find(c => c.pid === pid)
         active = previous ?? clientFor(pid, `project-${pid}-${crypto.randomUUID()}`)
-        set({ projectId: pid }); sync(active); return
+        set({ projectId: pid, loading: false, composing: false, composeProjectId: pid, pendingConversationId: null })
+        sync(active); return
       }
       const token = ++generation
-      active = null; set({ projectId: pid, messages: [], streaming: false, conversationId: '', draft: '', loading: true, error: '' })
+      active = null
+      set({ projectId: pid, messages: [], streaming: false, conversationId: '', draft: '', loading: true, error: '',
+        currentTitle: '新对话', currentArchived: false, taskId: null, focusRequest: null, find: '',
+        composing: false, composeProjectId: pid, pendingConversationId: null })
       try {
-        const result = await conversationsApi.listConversations(new URLSearchParams({ project_id: String(pid) }))
+        if (!conversationTreeStore.getState().loaded) await conversationTreeStore.getState().load({ archived: false, silent: true })
         if (token !== generation) return
-        set({ conversations: result.items, nextCursor: result.next_cursor })
-        cid = result.items.some(c => c.id === cid) ? cid : result.items[0]?.id ?? null
-        if (cid) await get().openConversation(pid, cid)
-        else await get().newConversation(pid)
+        const items = conversationTreeStore.getState().byProject[pid] ?? []
+        const cidToOpen = items.some(c => c.id === cid) ? cid : items[0]?.id ?? null
+        if (cidToOpen) await get().openConversation(pid, cidToOpen)
+        else {
+          // 没有历史会话时进入空白启动界面；这里绝不自动创建空的数据库会话。
+          get().startCompose(pid)
+          await activateWorkbench(`project:${pid}`)
+        }
       } catch (error) { if (token === generation) set({ loading: false, error: String(error) }) }
     },
-    sendMessage: async (pid: number, question: string, options?: { preserveDraft?: boolean; reading?: import('../api/types').ReadingContext | null; origin?: import('../api/types').ActionOrigin }) => {
-      if (!active || active.pid !== pid) {
-        active = clientFor(pid, get().conversationId || `project-${pid}-${crypto.randomUUID()}`)
-        set({ projectId: pid }); sync(active)
+    switchProject: async (pid: number) => {
+      await get().activateProject(pid)
+    },
+    sendMessage: async (pid: number, question: string, options?: { preserveDraft?: boolean; reading?: import('../api/types').ReadingContext | null; origin?: import('../api/types').ActionOrigin; webEnabled?: boolean; devMode?: boolean }) => {
+      const current = get()
+      // 空白启动界面的第一条消息：本地先生成一个稳定会话 ID + 请求 ID，
+      // 由 /query/stream 在服务端一次性创建会话；重试复用同一组 ID，不会多建会话。
+      const firstInCompose = current.composing || !active || !current.conversationId || active.pid !== pid
+      let client: Client
+      let provisional = false
+      if (firstInCompose) {
+        const previousDraft = options?.preserveDraft ? current.draft : ''
+        const cid = `conv-${crypto.randomUUID()}`
+        const token = ++generation
+        client = clientFor(pid, cid)
+        client.title = question.trim().slice(0, 36) || '新对话'
+        client.archived = false
+        client.draft = previousDraft
+        active = client
+        provisional = true
+        set({
+          projectId: pid, composing: false, composeProjectId: pid, conversationId: cid,
+          pendingConversationId: cid, messages: [], streaming: false, draft: previousDraft,
+          loading: false, error: '', currentTitle: client.title, currentArchived: false,
+          taskId: null, _abortController: null, turnsCursor: null, focusRequest: null, find: '',
+        })
+        if (browserApi()) {
+          remember(pid, cid)
+          void writeLocal(`draft:compose:${pid}`, '')
+          await activateWorkbench(key(pid, cid))
+          if (token !== generation || active !== client) return
+        }
+        sync(client)
+      } else {
+        client = active!
       }
-      const client = active
       if (client.streaming) return
       const reading = options && 'reading' in options ? options.reading ?? null : workbenchStore.getState().reading
       const requestId = client.retry?.question === question && JSON.stringify(client.retry.reading) === JSON.stringify(reading) ? client.retry.rid : crypto.randomUUID()
       const aid = `assistant-${requestId}`
       const controller = new AbortController()
       client.controller = controller; client.streaming = true; client.taskId = null
-      if (!options?.preserveDraft) { client.draft = ''; void writeLocal(`draft:${key(pid, client.cid)}`, '') }
+      if (!options?.preserveDraft) {
+        client.draft = ''
+        if (provisional && browserApi()) void writeLocal(`draft:compose:${pid}`, '')
+        else void writeLocal(`draft:${key(pid, client.cid)}`, '')
+      }
       client.messages = [...client.messages.filter(message => message.requestId !== requestId),
         { id: `user-${requestId}`, role: 'user', text: question, timestamp: new Date().toISOString(), requestId, readingContext: reading },
         { id: aid, role: 'assistant', text: '', streaming: true, timestamp: new Date().toISOString(), requestId, readingContext: reading }]
       sync(client)
       if (browserApi()) await writeLocal(`pending:${key(pid, client.cid)}`, { rid: requestId, question, reading, preserveDraft: options?.preserveDraft })
       let acknowledged = false
+      const webEnabled = options?.webEnabled ?? get().webEnabled
+      const devMode = options?.devMode ?? get().devMode
       const result = await api.streamQuery({ project_id: pid, question, conversation_id: client.cid,
-        request_id: requestId, ...(options?.origin ? { action_origin: options.origin } : {}), ...(reading ? { reading_context: reading } : {}) }, event => {
+        request_id: requestId, web_enabled: webEnabled, dev_mode: devMode, ...(options?.origin ? { action_origin: options.origin } : {}), ...(reading ? { reading_context: reading } : {}) }, event => {
         if (client.controller !== controller) return
-        if (event.event === 'meta') { acknowledged = true; client.taskId = event.data.task_id; client.retry = undefined; void writeLocal(`pending:${key(pid, client.cid)}`, null) }
+        if (event.event === 'meta') {
+          acknowledged = true; client.taskId = event.data.task_id; client.retry = undefined
+          void writeLocal(`pending:${key(pid, client.cid)}`, null)
+          if (get().pendingConversationId === client.cid) {
+            set({ pendingConversationId: null })
+            // 服务端已经落盘会话与回合；静默刷新左栏，让新会话及时出现。
+            void conversationTreeStore.getState().refresh(true)
+          }
+        }
         client.messages = applySseEvent(client.messages, aid, event)
         if ((event.event === 'evidence' || event.event === 'answer') && active === client) workbenchStore.getState().notifyEvidence()
         sync(client)
@@ -339,7 +490,7 @@ export function createChatActions(set: Set, get: Get) {
         client.retry = { rid: requestId, question, reading }
         if (!client.draft && !options?.preserveDraft) { client.draft = question; void writeLocal(`draft:${key(pid, client.cid)}`, question); sync(client) }
       }
-      void get().refreshConversations()
+      void conversationTreeStore.getState().refresh(true)
     },
     stopStreaming: () => {
       if (!active) return

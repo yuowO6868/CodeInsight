@@ -586,6 +586,10 @@ export interface QueryRequest {
   /** 带同一个值 = 连续追问。 */
   conversation_id?: string
   reading_context?: ReadingContext
+  /** 输入区联网开关；false 时本次不注册联网工具，缺省按本地联网设置。 */
+  web_enabled?: boolean
+  /** 输入区开发模式开关；true 时本轮强制生成待批准的执行任务。 */
+  dev_mode?: boolean
 }
 
 /** `POST /query` 响应（契约 §8.1）。 */
@@ -638,6 +642,11 @@ export interface SseMetaEvent {
 }
 
 export interface SseDeltaEvent {
+  text: string
+}
+
+/** 工具调用轮的过渡说明：从正式正文移出，作为可回看的查阅说明。 */
+export interface SseCommentaryEvent {
   text: string
 }
 
@@ -695,6 +704,7 @@ export interface SseDoneEvent {
 export type SseEventName =
   | 'meta'
   | 'delta'
+  | 'commentary'
   | 'tool'
   | 'evidence'
   | 'answer'
@@ -705,6 +715,7 @@ export type SseEventName =
 export interface SseEventMap {
   meta: SseMetaEvent
   delta: SseDeltaEvent
+  commentary: SseCommentaryEvent
   tool: SseToolEvent
   evidence: SseEvidenceEvent
   answer: SseAnswerEvent
@@ -803,10 +814,47 @@ export interface KnowledgeTopic {
   learning_targets: LearningTarget[]
   dialect: string | null
   assets?: KnowledgeAsset[]
+  /** 统一知识库条目类型：textbook=内置教材，topic=项目专题，reference=参考资料。 */
+  kind?: 'textbook' | 'topic' | 'reference'
+  source_type?: string
+  source_url?: string
+  project_id?: number | null
+  head_commit?: string | null
+  index_epoch?: number | null
+  metadata?: Record<string, unknown>
+  created_at?: string
+  updated_at?: string
 }
 export interface KnowledgeTree {
   version: string
-  groups: Array<{ title: string; topics: Array<{ id: string; title: string; summary: string; version: string; href: string }> }>
+  groups: Array<{
+    title: string
+    kind?: string
+    topics: Array<{ id: string; title: string; summary: string; version: string; href: string; kind?: string; source_type?: string; source_url?: string; project_id?: number | null }>
+  }>
+}
+export interface KnowledgeItemSummary {
+  id: string
+  title: string
+  summary: string
+  kind: 'topic' | 'reference'
+  version: string
+  href: string
+  source_type: string
+  source_url: string
+  project_id: number | null
+  head_commit?: string | null
+  index_epoch?: number | null
+  metadata?: Record<string, unknown>
+  section_count?: number
+  updated_at?: string
+  created_at?: string
+}
+export interface KnowledgeLibraryData {
+  version: string
+  textbooks: Array<{ title: string; kind?: string; topics: KnowledgeTree['groups'][number]['topics'] }>
+  topics: KnowledgeItemSummary[]
+  references: KnowledgeItemSummary[]
 }
 export interface KnowledgeSearch {
   items: KnowledgeHit[]
@@ -842,6 +890,30 @@ export interface KnowledgeHit {
   summary?: string
   score: number
   sources: KnowledgeSource[]
+  kind?: 'textbook' | 'topic' | 'reference'
+  source_type?: string
+  source_url?: string
+  project_id?: number | null
+}
+/** 联网搜索 / 读页返回的外部来源；与项目代码引用分开放。 */
+export interface WebSource {
+  title: string
+  url: string
+  snippet?: string
+  summary?: string
+  site_name?: string
+  site_icon?: string
+  date?: string | null
+  authority?: number | null
+  rerank_score?: number | null
+  source?: string
+  page_id?: number | null
+  fetched_at?: string | null
+}
+export interface KnowledgeLink extends LearningTarget {
+  kind?: 'textbook' | 'topic' | 'reference' | string
+  summary?: string
+  source_type?: string
 }
 // ─────────────────────────────────────────────────────────────
 // 编排执行（契约 §16，请求 0018）
@@ -898,14 +970,22 @@ export interface ExecutionMetadata {
   diff_summary: DiffSummary | null
   change_card: ChangeLearningCard | null
   summary: string
+  /** 自动合入停在 review 时的降级原因（计划外改动/工作区不干净/合入失败）。 */
+  auto_merge_note?: string | null
   error?: string | null
 }
 
 export interface KnowledgeAnswerMetadata {
+  commentary?: string[]
+  cognition?: string
+  reply_model_id?: string
   exploration?: ExplorationResult | null
   knowledge_sources?: KnowledgeHit[]
   learning_entries?: LearningTarget[]
   learning_targets?: LearningTarget[]
+  web_sources?: WebSource[]
+  /** 按当前问题语义关联的知识库资料（阅读入口，不是回答证据）。 */
+  knowledge_links?: KnowledgeLink[]
   reading_status?: string
   knowledge_error?: string | null
 }
@@ -941,4 +1021,193 @@ export interface ExplorationState {
   index_epoch?: number
   stale?: boolean
   items?: Array<{ text: string; request_id: string; target?: ReadingContext | null }>
+}
+
+// ─── 模型设置 ─────────────────────────────────────────────────
+
+export type ModelProtocol = 'openai' | 'anthropic'
+
+/** 供应商下的一个模型型号。 */
+export interface ProviderModel {
+  id: string
+  name: string
+  model: string
+  active?: boolean
+}
+
+/** 一个供应商（协议/地址/密钥），可携带多个模型型号。 */
+export interface ModelProvider {
+  id: string
+  name: string
+  protocol: ModelProtocol
+  base_url: string
+  /** 后端只回是否已保存 Key，明文永不下发。 */
+  api_key_set: boolean
+  timeout_s: number
+  models: ProviderModel[]
+}
+
+export interface ActiveModel {
+  provider_id: string
+  model_id: string
+}
+
+export interface ModelSettings {
+  providers: ModelProvider[]
+  active: ActiveModel | null
+  reply?: ActiveModel | null
+  active_source?: 'profile' | 'env' | 'none'
+  reply_source?: 'profile' | 'follow'
+  env_fallback: {
+    available: boolean
+    protocol: ModelProtocol
+    base_url: string
+    model: string
+  }
+}
+
+export interface ProviderModelInput {
+  id?: string
+  name?: string
+  model: string
+}
+
+export interface ProviderInput {
+  id?: string
+  name?: string
+  protocol: ModelProtocol
+  base_url: string
+  /** 省略或空串 = 沿用已保存 Key。 */
+  api_key?: string
+  clear_api_key?: boolean
+  timeout_s?: number
+  models: ProviderModelInput[]
+}
+
+export interface ModelSettingsRequest {
+  providers: ProviderInput[]
+  active: ActiveModel | null
+  /** 可选的主对话模型；null/省略表示跟随项目认知模型。 */
+  reply?: ActiveModel | null
+}
+
+export interface ModelTestRequest {
+  id?: string
+  protocol: ModelProtocol
+  base_url: string
+  model: string
+  api_key?: string
+  timeout_s?: number
+}
+
+export interface ModelTestResult {
+  ok: boolean
+  reply?: string
+  model_id?: string
+  elapsed_ms: number
+  error?: string
+}
+
+export interface ModelDiscoverRequest {
+  id?: string
+  protocol: ModelProtocol
+  base_url: string
+  api_key?: string
+  timeout_s?: number
+}
+
+export interface ModelDiscoverResult {
+  ok: boolean
+  models?: string[]
+  count?: number
+  elapsed_ms: number
+  error?: string
+}
+
+// ─── 联网服务与网页材料 ─────────────────────────────────────────
+
+export interface WebSettings {
+  enabled: boolean
+  reuse_deepseek_key: boolean
+  base_url: string
+  timeout_s: number
+  api_key_set: boolean
+  key_source: 'dedicated' | 'model' | 'env' | 'missing' | string
+  available: boolean
+}
+
+export interface WebSettingsRequest {
+  enabled?: boolean
+  api_key?: string
+  clear_api_key?: boolean
+  reuse_deepseek_key?: boolean
+  base_url?: string
+  timeout_s?: number
+}
+
+export interface WebTestRequest {
+  api_key?: string
+  reuse_deepseek_key?: boolean
+  base_url?: string
+  timeout_s?: number
+}
+
+export interface WebTestResult {
+  ok: boolean
+  source?: string
+  results?: number
+  elapsed_ms: number
+  code?: string
+  error?: string
+}
+
+export interface WebPage {
+  id?: number | null
+  url: string
+  title: string
+  content: string
+  summary: string
+  site_name?: string
+  published_at?: string | null
+  metadata?: Record<string, unknown>
+  fetched_at?: string | null
+}
+
+export interface OpenWebPageResult {
+  page: WebPage
+  fetched: boolean
+  error: string | null
+  code: string | null
+}
+
+export interface WebSaveResult {
+  topic: KnowledgeTopic
+  has_content: boolean
+  fetched: boolean
+  error: string | null
+}
+
+// ─── 用户认知记录 ─────────────────────────────────────────────
+
+export interface CognitionRecord {
+  id: number
+  project_id: number | null
+  category: string
+  category_label?: string
+  key: string
+  summary: string
+  detail: string
+  evidence?: unknown[]
+  metadata?: Record<string, unknown>
+  weight?: number
+  created_at?: string
+  updated_at?: string
+  score?: number
+}
+
+export interface CognitionList {
+  items: CognitionRecord[]
+  total: number
+  categories: Array<{ id: string; label: string }>
+  preference_summary?: string
 }

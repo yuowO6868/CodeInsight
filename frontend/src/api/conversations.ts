@@ -10,6 +10,8 @@ export const createConversation = (pid: number) =>
 export const getConversation = (pid: number, cid: string) => jsonRequest<Conversation>(route(pid, cid))
 export const patchConversation = (pid: number, cid: string, data: Record<string, unknown>) =>
   jsonRequest<Conversation>(route(pid, cid), { method: 'PATCH', body: JSON.stringify(data) })
+export const deleteConversation = (pid: number, cid: string) =>
+  jsonRequest<void>(route(pid, cid), { method: 'DELETE' })
 export const getTurns = (pid: number, cid: string, cursor = 0) =>
   jsonRequest<Page<ConversationTurn>>(`${route(pid, cid)}/turns?cursor=${cursor}`)
 export const cancelTask = (pid: number, task: string) =>

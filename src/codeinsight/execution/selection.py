@@ -32,10 +32,23 @@ def build_driver() -> ExecutorDriver | None:
 def executor_available(repo_root: Path) -> bool:
     """契约 §16.1 的可用性判定：驱动器可构造、命令可寻、仓库是 git。"""
     from codeinsight.execution import worktree
+    from codeinsight.execution.zcode import ZcodeDriver
 
     driver = build_driver()
     if driver is None:
         return False
     if not shutil.which(driver.command):
         return False
+    if isinstance(driver, ZcodeDriver):
+        # zcode 常见起法是 `node <zcode.cjs>`：node 在 PATH 不代表脚本存在；
+        # 只配了 node 而没给脚本也无法执行。
+        script = next(
+            (arg for arg in driver.extra_args if arg.lower().endswith((".cjs", ".js", ".mjs"))),
+            None,
+        )
+        command_name = Path(driver.command).name.lower()
+        if command_name in {"node", "node.exe"} and not script:
+            return False
+        if script is not None and not Path(script).exists():
+            return False
     return worktree.is_git_repo(repo_root)

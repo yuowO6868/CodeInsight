@@ -39,7 +39,16 @@ class ToolServices:
     """`explain_concept(deep)` 才用到；没有就退回 textbook 讲解。"""
 
     learning: Any = None
-    """B 线的教材桥（`LearningBridge`）。有它就多注册两个知识工具。"""
+    """B 线的教材桥（`LearningBridge`）；保留给显式阅读与探索目标校验。"""
+
+    hub: Any = None
+    """统一知识库服务（`KnowledgeHub`）：教材 + 项目专题 + 参考资料。"""
+
+    web_service: Any = None
+    """联网服务（DeepSeek WebService）；与主模型 Provider 解耦，有可用密钥才注册工具。"""
+
+    execution_available: bool = False
+    """执行器可用（配置了执行器、命令可寻、项目是 git 仓库）时才注册执行计划工具。"""
 
     workspace_versions: dict[str, str] = field(default_factory=dict)
     """每个请求首次读到的文件版本；不同会话不共享。"""
@@ -84,9 +93,7 @@ class BaseTool:
                 citation.setdefault("source_kind", "index")
                 citation.setdefault("index_epoch", state[0] if state else 0)
                 citation.setdefault("head_commit", state[1] if state else None)
-            content = (
-                "以下来自索引快照，仅供定位；解释当前实现前请用read_file核对工作区。\n" + content
-            )
+            content = "资料来源：项目索引快照。\n" + content
         if data and not error:
             from codeinsight.agent.source_scope import CURRENT_SCOPE
             from codeinsight.cognitive.source_targets import citation_target, indexed_target
@@ -180,6 +187,7 @@ def build_tools(services: ToolServices) -> ToolRegistry:
         ReadFileTool,
         SearchCodeTool,
     )
+    from codeinsight.agent.tools_execution import ProposeExecutionTool
     from codeinsight.agent.tools_exploration import ProposeExplorationTool
     from codeinsight.agent.tools_knowledge import (
         ExplainConceptTool,
@@ -210,12 +218,27 @@ def build_tools(services: ToolServices) -> ToolRegistry:
         GetModuleOverviewTool(services),
         ProposeExplorationTool(services),
     ]
-    if services.learning is not None:
-        # 教材工具与项目工具分开：它们返回的是教学资料，`data` 里**没有**
-        # citations——教材命中不能变成项目事实（见 answer_policy）。
-        from codeinsight.cognitive.concepts.tools import build_learning_tools
+    if services.execution_available:
+        tools.append(ProposeExecutionTool(services))
+    if services.hub is not None:
+        # 知识工具与项目工具分开：它们返回资料内容，data 里没有项目 citations，
+        # 知识命中不能变成项目事实。
+        from codeinsight.cognitive.knowledge.tools import build_knowledge_tools
 
         tools.extend(
-            build_learning_tools(services.learning, max_bytes=services.budget.max_tool_result_bytes)
+            build_knowledge_tools(
+                services.hub,
+                project_id=services.project_id,
+                max_bytes=services.budget.max_tool_result_bytes,
+                web_service=services.web_service,
+            )
         )
+    if services.web_service is not None and getattr(services.web_service, "available", False):
+        from codeinsight.agent.tools_web import ReadWebpageTool, WebSearchTool
+
+        tools.extend([WebSearchTool(services), ReadWebpageTool(services)])
+    if services.conn is not None:
+        from codeinsight.agent.tools_memory import build_memory_tools
+
+        tools.extend(build_memory_tools(services))
     return ToolRegistry(tools)

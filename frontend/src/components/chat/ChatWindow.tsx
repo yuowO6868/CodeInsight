@@ -10,13 +10,18 @@ import type { Citation } from '../../api/types'
 import MessageBubble from './MessageBubble'
 import InputBox from './InputBox'
 import { workbenchStore } from '../../store/workbenchStore'
-import { ArrowDown, ArrowUp, Search, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Folder, Search, SquarePen, X } from 'lucide-react'
 import ProjectGuide from '../exploration/ProjectGuide'
 import ExplorationTrail from '../exploration/ExplorationTrail'
+import ProjectSelector from './ProjectSelector'
+import { projectStore } from '../../store/projectStore'
 
 export default function ChatWindow({ onOpenCitation }: { onOpenCitation: (c: Citation) => void }) {
   const messages = useStore(chatStore, (s) => s.messages)
   const conversationId = useStore(chatStore, (s) => s.conversationId)
+  const composing = useStore(chatStore, (s) => s.composing)
+  const composeProjectId = useStore(chatStore, (s) => s.composeProjectId)
+  const hasProjects = useStore(projectStore, (s) => s.projects.length > 0)
   const find = useStore(chatStore, (s) => s.find)
   const focus = useStore(chatStore, (s) => s.focusRequest)
   const cursor = useStore(chatStore, (s) => s.turnsCursor)
@@ -31,6 +36,7 @@ export default function ChatWindow({ onOpenCitation }: { onOpenCitation: (c: Cit
   const [guideOpen, setGuideOpen] = useState(false)
   const [matchIndex, setMatchIndex] = useState(0)
   const title = useStore(chatStore, s => s.currentTitle)
+  const projectName = useStore(projectStore, s => s.currentDetail?.name ?? s.projects.find(p => p.id === s.currentProjectId)?.name ?? '')
   const matches = messages.filter(m => find && m.text.toLowerCase().includes(find.toLowerCase()))
   const locate = (direction: number) => {
     if (!matches.length) return
@@ -65,6 +71,34 @@ export default function ChatWindow({ onOpenCitation }: { onOpenCitation: (c: Cit
     return () => el.removeEventListener('scroll', onScroll)
   }, [])
 
+  const launch = composing || (!loading && !conversationId)
+  if (launch) {
+    return (
+      <section className="chat-launch flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="chat-launch-content">
+            <div className="chat-launch-badge" aria-hidden="true"><SquarePen size={21} strokeWidth={1.7} /></div>
+            <h2 className="text-xl font-semibold tracking-tight text-slate-800">今天想探索什么？</h2>
+            <p className="chat-launch-description">
+              为新的对话选择项目。发送第一条消息后才会创建会话记录；切换项目不会立即创建空会话。
+            </p>
+            <div className="chat-launch-composer">
+              <ProjectSelector />
+              <InputBox />
+              {composeProjectId === null && (
+                <p role="status" className="chat-launch-hint">
+                  {hasProjects
+                    ? '当前不在项目中工作。CodeInsight 的检索与回答基于项目，选择或创建项目后即可发送。'
+                    : '还没有项目。可以点击上方选择器创建项目，项目就绪后开始对话。'}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-bg">
       <div className="chat-toolbar">
@@ -80,7 +114,12 @@ export default function ChatWindow({ onOpenCitation }: { onOpenCitation: (c: Cit
           <button className="wb-icon-button" aria-label="上一条匹配消息" disabled={!matches.length} onClick={() => locate(-1)}><ArrowUp size={15} /></button>
           <button className="wb-icon-button" aria-label="下一条匹配消息" disabled={!matches.length} onClick={() => locate(1)}><ArrowDown size={15} /></button>
           <button className="wb-icon-button" aria-label="关闭对话查找" onClick={() => { setSearchOpen(false); chatStore.getState().setFind('') }}><X size={16} /></button>
-        </> : <><h2 className="min-w-0 flex-1 truncate text-sm font-medium text-slate-600">{title}</h2><button className="wb-button" aria-expanded={guideOpen} onClick={() => setGuideOpen(v => !v)}>项目导览</button><button className="wb-icon-button" aria-label="查找当前对话" title="查找当前对话" onClick={() => setSearchOpen(true)}><Search size={17} /></button></>}
+        </> : <>
+          {projectName && <span className="chat-project-chip" title={projectName}><Folder size={12} strokeWidth={1.8} aria-hidden="true" /><span className="truncate">{projectName}</span></span>}
+          <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-slate-600">{conversationId ? title : '对话'}</h2>
+          <button className="wb-button" aria-expanded={guideOpen} onClick={() => setGuideOpen(v => !v)}>项目导览</button>
+          <button className="wb-icon-button" aria-label="查找当前对话" title="查找当前对话" onClick={() => setSearchOpen(true)}><Search size={17} /></button>
+        </>}
       </div>
       {searchOpen && cursor !== null && <p className="px-5 pb-2 text-xs text-slate-500">仅查找已加载消息。<button className="text-accent" onClick={() => void chatStore.getState().loadMore()}>加载更早记录</button></p>}
       {error && <p role="alert" className="px-4 py-2 text-xs text-danger">{error} <button type="button" onClick={() => void chatStore.getState().openConversation(chatStore.getState().projectId!, conversationId)}>重新读取</button></p>}
@@ -99,7 +138,7 @@ export default function ChatWindow({ onOpenCitation }: { onOpenCitation: (c: Cit
           <div ref={anchorRef} />
         </div>
       </div>
-      <InputBox />
+      {conversationId && <InputBox />}
     </section>
   )
 }

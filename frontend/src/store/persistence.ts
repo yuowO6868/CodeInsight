@@ -52,7 +52,8 @@ export async function removeProjectLocal(projectId: number) {
       cursor.onsuccess = () => {
         const item = cursor.result
         if (!item) return
-        if (['workspace', 'draft', 'pending'].some(prefix => String(item.key).startsWith(`${prefix}:${projectId}:`))) item.delete()
+        const key = String(item.key)
+        if (key === `workspace:project:${projectId}` || key === `draft:compose:${projectId}` || ['workspace', 'draft', 'pending'].some(prefix => key.startsWith(`${prefix}:${projectId}:`))) item.delete()
         item.continue()
       }
       tx.oncomplete = () => resolve()
@@ -60,5 +61,24 @@ export async function removeProjectLocal(projectId: number) {
       tx.onabort = () => reject(tx.error)
     })
   } catch (error) { persistenceStore.setState({ error: `项目已移除，但本地缓存清理失败：${String(error)}` }) }
+  finally { persistenceStore.setState(s => ({ pending: Math.max(0, s.pending - 1) })) }
+}
+
+/** 删除单个会话时清理它的草稿、待恢复请求与材料标签快照。 */
+export async function removeConversationLocal(projectId: number, conversationId: string) {
+  if (typeof indexedDB === 'undefined') return
+  const suffix = `${projectId}:${conversationId}`
+  persistenceStore.setState(s => ({ pending: s.pending + 1 }))
+  try {
+    const database = await db()
+    await new Promise<void>((resolve, reject) => {
+      const tx = database.transaction('workspaces', 'readwrite')
+      const store = tx.objectStore('workspaces')
+      for (const prefix of ['workspace', 'draft', 'pending']) store.delete(`${prefix}:${suffix}`)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+      tx.onabort = () => reject(tx.error)
+    })
+  } catch (error) { persistenceStore.setState({ error: `会话已删除，但本地缓存清理失败：${String(error)}` }) }
   finally { persistenceStore.setState(s => ({ pending: Math.max(0, s.pending - 1) })) }
 }

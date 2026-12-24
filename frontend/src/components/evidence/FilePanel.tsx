@@ -6,6 +6,8 @@ import { projectStore } from '../../store/projectStore'
 import { panelKey, workbenchStore } from '../../store/workbenchStore'
 import { layoutStore } from '../../store/layoutStore'
 import CodeViewer from './CodeViewer'
+import LearningMarkdown from '../learning/LearningMarkdown'
+import PdfPreview from '../files/PdfPreview'
 import type { CodeReadingContext } from '../../api/types'
 import { viewStore } from '../../store/viewStore'
 import { api } from '../../api/dataSource'
@@ -14,6 +16,10 @@ import type { SymbolListItem } from '../../api/types'
 type CodeWindow = Awaited<ReturnType<typeof readProjectCode>>
 export default function FilePanel({ path, lineno, version, indexEpoch, sourceKind, contentSha, versionMissing }: { path: string; lineno: number; version?: string; indexEpoch?: number; sourceKind?: 'workspace' | 'index'; contentSha?: string; versionMissing?: boolean }) {
   const projectId = useStore(projectStore, s => s.currentProjectId)
+  const lowerPath = path.toLowerCase()
+  const isPdf = lowerPath.endsWith('.pdf')
+  const isMarkdown = lowerPath.endsWith('.md') || lowerPath.endsWith('.markdown')
+  const [markdownPreview, setMarkdownPreview] = useState(isMarkdown)
   const readingMode = useStore(workbenchStore, s => s.readingMode)
   const identity = `${projectId}:${path}:${lineno}:${version}:${indexEpoch}:${sourceKind}:${contentSha}:${versionMissing}`
   const [loaded, setLoaded] = useState<{ identity: string; data: CodeWindow } | null>(null)
@@ -26,11 +32,11 @@ export default function FilePanel({ path, lineno, version, indexEpoch, sourceKin
   const symbolKey = data ? `${projectId}:${path}:${data.content_sha256}` : ''
   const root = useRef<HTMLElement>(null)
   useEffect(() => {
-    if (projectId === null || versionMissing) return
+    if (projectId === null || versionMissing || isPdf) return
     let alive = true
     readProjectCode(projectId, path, lineno, indexEpoch, version, sourceKind, contentSha).then(result => { if (alive) { setLoaded({ identity, data: result }); setFailure(null); setSelection(null); workbenchStore.getState().bindFileVersion(path, lineno, result.head_commit, result.index_epoch, result.source_kind, result.content_sha256) } }).catch(e => { if (alive) setFailure({ identity, error: e instanceof ApiError ? `${e.title}：${e.hint}` : String(e) }) })
     return () => { alive = false }
-  }, [projectId, path, lineno, retry, identity, indexEpoch, version, sourceKind, contentSha, versionMissing])
+  }, [projectId, path, lineno, retry, identity, indexEpoch, version, sourceKind, contentSha, versionMissing, isPdf])
   const stale = Boolean(data && version && data.head_commit !== version)
   useLayoutEffect(() => {
     if (!data || projectId === null || stale) return
@@ -51,6 +57,10 @@ export default function FilePanel({ path, lineno, version, indexEpoch, sourceKin
     return () => { alive = false }
   }, [symbolKey, projectId, path, data, versionMissing])
   const move = (line: number) => workbenchStore.getState().selectFile(path, Math.max(1, Math.min(data?.total_lines ?? line, line)), data?.head_commit ?? version, data?.index_epoch ?? indexEpoch, data?.source_kind ?? sourceKind, data?.content_sha256 ?? contentSha)
+  if (isPdf) return <article data-reading-ready className="space-y-3">
+    <header className="flex flex-wrap items-center gap-2 text-xs text-slate-500"><span className="break-all font-mono">{path}</span><span className="text-[10px] text-slate-400">PDF 预览</span></header>
+    {projectId !== null && <PdfPreview projectId={projectId} path={path} />}
+  </article>
   if (versionMissing) return <div role="status" className="text-sm leading-7 text-slate-600">原版本未记录，无法恢复这处历史位置。<button className="wb-button ml-2" onClick={() => workbenchStore.getState().selectFile(path, 1, null, undefined, 'workspace')}>查看当前文件</button></div>
   if (error) return <div role="alert" className="text-xs leading-6 text-danger">{error}<p>可重新读取原版本，或主动打开当前文件。</p><button className="wb-button" onClick={() => setRetry(v => v + 1)}>重新读取</button><button className="wb-button ml-2" onClick={() => workbenchStore.getState().selectFile(path, 1, null, undefined, 'workspace')}>查看当前文件</button></div>
   if (!data) return <p className="text-xs text-slate-400">读取文件…</p>
@@ -72,7 +82,8 @@ export default function FilePanel({ path, lineno, version, indexEpoch, sourceKin
     <header className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
       <span className="break-all font-mono">{path}</span><span>{data.start_line}–{data.end_line} / {data.total_lines} 行</span>
       <span title={data.content_sha256} className="text-[10px] text-slate-400">{data.source_kind === 'workspace' ? `工作区 · ${data.content_sha256.slice(0, 8)}` : `索引版本 ${data.head_commit?.slice(0, 8) || data.index_epoch}`}</span>
-      <button className="wb-button ml-auto" onClick={() => workbenchStore.getState().selectFile(path, 1, null, undefined, 'workspace')}>查看当前文件</button>
+      {isMarkdown && <button type="button" className="wb-button ml-auto" onClick={() => setMarkdownPreview(v => !v)}>{markdownPreview ? '查看源码' : '预览 Markdown'}</button>}
+      <button className={`wb-button ${isMarkdown ? '' : 'ml-auto'}`} onClick={() => workbenchStore.getState().selectFile(path, 1, null, undefined, 'workspace')}>查看当前文件</button>
     </header>
     {data.workspace_changed && <p role="status" className="text-xs leading-6 text-amber-700">当前显示已索引的源码快照，磁盘文件已有修改。可从项目菜单更新索引。</p>}
     <div className="flex flex-wrap items-center gap-2">
@@ -83,7 +94,14 @@ export default function FilePanel({ path, lineno, version, indexEpoch, sourceKin
       </form>
       <button type="button" className="wb-primary" disabled={!selection} onClick={ask}>问选中代码</button>
     </div>
-    <CodeViewer code={data.content} startLine={data.start_line} language={path.endsWith('.py') ? 'python' : /\.tsx?$/.test(path) ? 'typescript' : /\.jsx?$/.test(path) ? 'javascript' : path.endsWith('.sql') ? 'sql' : 'text'} viewKey={`${projectId}:${path}:${data.content_sha256}:${data.start_line}`} onSelection={setSelection} />
+    {isMarkdown && markdownPreview ? (
+      <div className="rounded-lg border border-slate-200 bg-white p-4">
+        {data.end_line < data.total_lines && <p className="mb-3 rounded-md bg-accent-soft/50 px-2.5 py-1.5 text-[11px] text-slate-500">当前预览仅包含前 {data.end_line} 行；可切换源码或用上方按钮继续读取后续内容。</p>}
+        <LearningMarkdown text={data.content} variant="article" streaming={false} />
+      </div>
+    ) : (
+      <CodeViewer code={data.content} startLine={data.start_line} language={path.endsWith('.py') ? 'python' : /\.tsx?$/.test(path) ? 'typescript' : /\.jsx?$/.test(path) ? 'javascript' : path.endsWith('.sql') ? 'sql' : 'text'} viewKey={`${projectId}:${path}:${data.content_sha256}:${data.start_line}`} onSelection={setSelection} />
+    )}
     {located && located.concept_ids.length > 0 && <div className="flex flex-wrap gap-2">{located.concept_ids.map(id => <button key={id} className="wb-button" onClick={() => workbenchStore.getState().openConcept(id)}>了解 {id}</button>)}</div>}
     <p className="text-[10px] text-slate-400">只读源码窗口 · 查找仅作用于当前已加载的 {data.end_line - data.start_line + 1} 行</p>
   </article>

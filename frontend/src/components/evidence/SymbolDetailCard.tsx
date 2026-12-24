@@ -4,6 +4,7 @@ import { openSource } from '../exploration/actions'
  * 数据来自 `GET /projects/{id}/symbols/{qualname}`（mock 下同样形状）。
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useStore } from 'zustand'
 import { AlertTriangle, ArrowRightLeft, Share2 } from 'lucide-react'
 import { api } from '../../api/dataSource'
 import type { RelationRef, SymbolDetail } from '../../api/types'
@@ -55,13 +56,16 @@ export default function SymbolDetailCard({
   qualname,
   focusLine,
   version,
+  projectId: propProjectId,
 }: {
   qualname: string
   focusLine?: number
   version?: string
+  projectId?: number
 }) {
   const root = useRef<HTMLElement>(null)
-  const projectId = projectStore.getState().currentProjectId
+  const storeProjectId = useStore(projectStore, s => s.currentProjectId)
+  const projectId = propProjectId ?? storeProjectId
   // 状态带"属于哪个 qualname"的键：换符号时旧数据自然失效（显示加载态），
   // 不用在 effect 里同步清空——同步 setState 会触发级联渲染。
   const [state, setState] = useState<{ for: string; detail: SymbolDetail } | null>(null)

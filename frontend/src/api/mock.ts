@@ -988,5 +988,89 @@ export const mockApi = {
     }
   },
 
+  async getModelSettings(): Promise<import('./types').ModelSettings> {
+    return cloneMockModelSettings()
+  },
+
+  async putModelSettings(
+    request: import('./types').ModelSettingsRequest,
+  ): Promise<import('./types').ModelSettings> {
+    const providers = request.providers.map((item, pIndex): import('./types').ModelProvider => {
+      const previous = mockModelSettings.providers.find((old) => old.id === item.id)
+      const saved = item.clear_api_key ? false : Boolean(item.api_key) || Boolean(previous?.api_key_set)
+      return {
+        id: item.id || `mock-provider-${pIndex + 1}`,
+        name: item.name || item.models[0]?.model || item.base_url,
+        protocol: item.protocol,
+        base_url: item.base_url,
+        api_key_set: saved,
+        timeout_s: item.timeout_s || 120,
+        models: item.models.map((model, mIndex) => ({
+          id: model.id || `mock-model-${pIndex + 1}-${mIndex + 1}`,
+          name: model.name || model.model,
+          model: model.model,
+        })),
+      }
+    })
+    const activeProvider = providers.find((item) => item.id === request.active?.provider_id)
+    const activeModel = activeProvider?.models.find((item) => item.id === request.active?.model_id)
+    const active = activeProvider && activeModel ? { provider_id: activeProvider.id, model_id: activeModel.id } : null
+    const replyProvider = providers.find((item) => item.id === request.reply?.provider_id)
+    const replyModel = replyProvider?.models.find((item) => item.id === request.reply?.model_id)
+    const reply = replyProvider && replyModel ? { provider_id: replyProvider.id, model_id: replyModel.id } : null
+    mockModelSettings = {
+      providers,
+      active,
+      reply,
+      active_source: active ? 'profile' : mockModelSettings.env_fallback.available ? 'env' : 'none',
+      reply_source: reply ? 'profile' : 'follow',
+      env_fallback: { ...mockModelSettings.env_fallback },
+    }
+    return cloneMockModelSettings()
+  },
+
+  async testModelSettings(): Promise<import('./types').ModelTestResult> {
+    return {
+      ok: false,
+      error: '演示快照模式不连接真实模型服务；连接本地后端后可测试连通性。',
+      elapsed_ms: 0,
+    }
+  },
+
+  async discoverModelSettings(): Promise<import('./types').ModelDiscoverResult> {
+    return {
+      ok: false,
+      error: '演示快照模式不连接真实模型服务；连接本地后端后可拉取模型列表。',
+      elapsed_ms: 0,
+    }
+  },
+
   streamQuery: mockStreamQuery,
+}
+
+let mockModelSettings: import('./types').ModelSettings = {
+  providers: [],
+  active: null,
+  reply: null,
+  active_source: 'none',
+  reply_source: 'follow',
+  env_fallback: {
+    available: false,
+    protocol: 'openai',
+    base_url: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+  },
+}
+
+function cloneMockModelSettings(): import('./types').ModelSettings {
+  return {
+    ...mockModelSettings,
+    providers: mockModelSettings.providers.map((provider) => ({
+      ...provider,
+      models: provider.models.map((model) => ({ ...model })),
+    })),
+    active: mockModelSettings.active ? { ...mockModelSettings.active } : null,
+    reply: mockModelSettings.reply ? { ...mockModelSettings.reply } : null,
+    env_fallback: { ...mockModelSettings.env_fallback },
+  }
 }

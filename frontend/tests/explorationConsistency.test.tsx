@@ -19,7 +19,7 @@ it('关联阅读提取完整相关段落，保留列表、表格和代码块，�
   expect(paragraph).toContain('读到句末')
   expect(paragraph).not.toContain('无关开场')
   expect(paragraph).not.toContain('后续整篇')
-  expect(excerpt('- 第一步\n- 查看' + link + '\n  \n  ```py\n  value = 1\n  ```\n- 最后一步')).toContain('value = 1')
+  expect(excerpt('- 第一步\n- 查看' + link + '\n  \n  ```py\n  value = 1\n  ```\n- 最后一步').replace(/<[^>]+>/g, '')).toContain('value = 1')
   const table = excerpt(`| 作用 | 原理 |\n|---|---|\n| 写入 | ${link} |\n| 提交 | 一起完成 |`)
   expect(table).toContain('<table')
   expect(table).toContain('一起完成')

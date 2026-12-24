@@ -62,10 +62,7 @@ def _citation_of(row: sqlite3.Row) -> Citation:
 
 class SearchCodeTool(BaseTool):
     name = "search_code"
-    description = (
-        "按自然语言或标识符检索代码，返回带 file:line 的证据。"
-        "问「X 在哪实现」「项目怎么处理 Y」时先调这个。"
-    )
+    description = "按自然语言或标识符检索代码索引，返回带 file:line 的候选位置。"
     parameters = {
         "type": "object",
         "properties": {
@@ -87,7 +84,7 @@ class SearchCodeTool(BaseTool):
         top_k = int(arguments.get("top_k") or 8)
         if self.services.retriever is None:
             return self.result(
-                "语义检索器未配置，可用list_files/search_files直接查当前工作区。",
+                "语义检索器未配置。",
                 error="not_indexed",
             )
 
@@ -97,13 +94,12 @@ class SearchCodeTool(BaseTool):
             )
         except Exception:  # noqa: BLE001 —— 索引通道失败不应阻断工作区查阅
             return self.result(
-                "索引检索暂不可用，请用list_files/search_files直接查当前工作区。",
+                "索引检索暂不可用。",
                 error="search_failed",
             )
         if not evidence:
             return self.result(
-                f"在索引里没有检索到「{query}」相关的代码。"
-                "这不代表当前工作区没有实现；请用list_files/search_files查当前文件，再用read_file阅读。",
+                f"在索引里没有检索到「{query}」相关的代码；这不代表当前工作区没有实现。",
                 data={"query": query, "items": [], "citations": []},
             )
 
@@ -147,10 +143,7 @@ class SearchCodeTool(BaseTool):
 
 class FindSymbolTool(BaseTool):
     name = "find_symbol"
-    description = (
-        "按名字精确查找符号（函数 / 类 / 方法），返回定义位置、签名、docstring 与引用数。"
-        "已经知道名字时用它，比 search_code 准。"
-    )
+    description = "按名字精确查找符号（函数 / 类 / 方法），返回定义位置、签名、docstring 与引用数。"
     parameters = {
         "type": "object",
         "properties": {
@@ -429,7 +422,7 @@ class _RelationTool(BaseTool):
 
 class GetCallersTool(_RelationTool):
     name = "get_callers"
-    description = "查找调用了某个符号的位置。改一个函数前，用它看谁会被影响。"
+    description = "查找调用了某个符号的位置。"
     parameters = {
         "type": "object",
         "properties": {"symbol": {"type": "string", "description": "符号名或全限定名"}},
@@ -440,7 +433,7 @@ class GetCallersTool(_RelationTool):
 
 class GetCalleesTool(_RelationTool):
     name = "get_callees"
-    description = "查找某个符号调用了哪些符号。想知道一段逻辑往下走到哪时用。"
+    description = "查找某个符号调用了哪些符号。"
     parameters = {
         "type": "object",
         "properties": {"symbol": {"type": "string", "description": "符号名或全限定名"}},
@@ -451,9 +444,7 @@ class GetCalleesTool(_RelationTool):
 
 class GetModuleOverviewTool(BaseTool):
     name = "get_module_overview"
-    description = (
-        "查看一个模块（文件）的职责、docstring 与主要符号。回答「这个模块是干什么的」时用。"
-    )
+    description = "查看一个模块（文件）的职责、docstring 与主要符号。"
     parameters = {
         "type": "object",
         "properties": {

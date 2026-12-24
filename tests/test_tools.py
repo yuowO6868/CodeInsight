@@ -212,9 +212,12 @@ async def test_concept_uncertainty_is_in_model_text_not_only_metadata(conn, tmp_
     assert result.data["items"][0]["confidence"] == 0.4
 
 
-async def test_registry_has_fifteen_readonly_tools(conn, tmp_path) -> None:
+async def test_registry_has_readonly_tools_plus_memory_tools(conn, tmp_path) -> None:
     registry = build_tools(_services(conn, tmp_path))
-    assert len(registry) == 15
-    assert all(tool.mutating is False for tool in registry)
+    assert len(registry) == 17
+    # 记忆工具：search_user_memory 只读，update_user_memory 写入长期认知记录。
+    assert all(tool.mutating is False for tool in registry if tool.name != "update_user_memory")
+    assert registry.get("update_user_memory").mutating is True
+    assert {"search_user_memory", "update_user_memory"} <= set(registry.names)
     assert "search_code" in registry.names
-    assert len(registry.schemas()) == 15
+    assert len(registry.schemas()) == 17

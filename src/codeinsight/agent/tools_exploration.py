@@ -11,7 +11,9 @@ from codeinsight.agent.tools import BaseTool
 class ProposeExplorationTool(BaseTool):
     name = "propose_exploration"
     description = (
-        "在查证后整理可选局部关系、已展示要点与最多三个后续探索动作。不执行动作，不代替查代码。"
+        "仅在用户明确希望继续探索、需要下一步行动建议，或可选方向确有具体价值时，"
+        "整理可选局部关系、已展示要点与最多三个后续探索动作。"
+        "普通架构解释、知识问答和技术说明不要调用。不执行动作，不代替查代码。"
     )
     parameters = {
         "type": "object",

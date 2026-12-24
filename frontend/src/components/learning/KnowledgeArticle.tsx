@@ -10,6 +10,7 @@ import LearningMarkdown from './LearningMarkdown'
 import { selectedKnowledge } from './selection'
 import { layoutStore } from '../../store/layoutStore'
 import { viewStore } from '../../store/viewStore'
+import { chatStore } from '../../store/chatStore'
 
 export default function KnowledgeArticle({ target }: { target: LearningTarget }) {
   const readingMode = useStore(workbenchStore, s => s.readingMode)
@@ -38,6 +39,7 @@ export default function KnowledgeArticle({ target }: { target: LearningTarget })
     }
   }, [target.topic_id])
   useEffect(() => {
+    if (target.topic_id.startsWith('topic-') || target.topic_id.startsWith('reference-')) return
     if (projectId === null || isMockMode) return
     let alive = true
     getTopicInstances(projectId, target.topic_id)
@@ -52,8 +54,22 @@ export default function KnowledgeArticle({ target }: { target: LearningTarget })
     }
   }, [projectId, target.topic_id])
   const topic = state?.topic
+  const isTextbook = !topic?.kind || topic.kind === 'textbook'
+  const continueTopic = () => {
+    if (!topic) return
+    const state = chatStore.getState()
+    const pid = projectId ?? topic.project_id ?? null
+    if (pid !== null && state.projectId !== pid) state.startCompose(pid)
+    else if (!state.conversationId && !state.composing) state.startCompose(pid)
+    chatStore.getState().setDraft(
+      `请围绕知识库专题《${topic.title}》（${topic.id}）继续扩写：结合当前项目源码与必要的联网资料，补充新的章节或更新现有内容，并保存回这个专题。`,
+    )
+    viewStore.getState().setCenterTab('chat')
+    layoutStore.setState({ full: false, ...(layoutStore.getState().viewport < 1100 ? { right: false } : {}) })
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.wb-center textarea')?.focus())
+  }
   const contentReady = Boolean(
-    topic && (projectId === null || isMockMode || instanceResult !== null || instancesError),
+    topic && (!isTextbook || projectId === null || isMockMode || instanceResult !== null || instancesError),
   )
   useLayoutEffect(() => {
     if (!topic || topic.version !== target.version) return
@@ -134,6 +150,31 @@ export default function KnowledgeArticle({ target }: { target: LearningTarget })
         {topic.dialect && (
           <p className="mt-2 text-[11px] text-slate-400">SQL 方言：{topic.dialect}</p>
         )}
+        {!isTextbook && (
+          <div className="mt-2 space-y-1.5 rounded-lg border border-slate-200/80 bg-slate-50/60 p-2.5 text-[11px] leading-5 text-slate-500">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded bg-accent-soft/70 px-1.5 py-0.5 text-[10px] text-accent">{topic.group}</span>
+              {topic.source_url && (
+                <a href={topic.source_url} target="_blank" rel="noreferrer" className="truncate text-accent hover:underline">
+                  原始来源：{topic.source_url}
+                </a>
+              )}
+              {topic.project_id !== null && topic.project_id !== undefined && <span>关联项目 #{topic.project_id}</span>}
+              {topic.head_commit && <span>代码版本 {topic.head_commit.slice(0, 8)}</span>}
+              {topic.updated_at && <span>更新于 {topic.updated_at}</span>}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="wb-button text-[11px]" onClick={continueTopic}>
+                在对话中继续扩写
+              </button>
+              {topic.source_url && (
+                <a href={topic.source_url} target="_blank" rel="noreferrer" className="wb-button text-[11px]">
+                  打开原链接
+                </a>
+              )}
+            </div>
+          </div>
+        )}
         <details className="article-toc">
           <summary className="cursor-pointer text-xs font-medium text-slate-500">
             本篇目录{' '}
@@ -194,6 +235,7 @@ export default function KnowledgeArticle({ target }: { target: LearningTarget })
             </div>
           </section>
         ))}
+      {isTextbook && (
       <section className="rounded-xl border border-slate-200 p-3" aria-label="项目实例">
         <h3 className="text-xs font-semibold text-slate-600">这个概念在当前项目里</h3>
         {instancesError && (
@@ -233,6 +275,8 @@ export default function KnowledgeArticle({ target }: { target: LearningTarget })
           <p className="mt-2 text-[11px] text-slate-400">这里展示前 50 项，不代表完整召回结果。</p>
         )}
       </section>
+      )}
+      {(topic.related_targets.length > 0 || topic.learning_targets.length > 0) && (
       <section data-section-id="related" className="border-t border-slate-200 pt-3">
         <h3 className="text-xs font-semibold text-slate-500">继续探索</h3>
         <div className="mt-2 flex flex-wrap gap-2">
@@ -247,26 +291,38 @@ export default function KnowledgeArticle({ target }: { target: LearningTarget })
           ))}
         </div>
       </section>
+      )}
+      {topic.sources.length > 0 && (
       <details
         data-section-id="sources"
-        open={target.section_id === 'sources' || undefined}
+        open={target.section_id === 'sources' || (isTextbook ? undefined : true)}
         className="text-[11px] leading-6 text-slate-400"
       >
         <summary className="cursor-pointer">来源与许可</summary>
         {topic.sources.map((s) => (
           <p key={s.id} className="mt-2">
-            <a href={s.url} target="_blank" rel="noreferrer" className="text-accent">
-              {s.title}
-            </a>{' '}
-            · {s.author}
-            <br />
-            {s.version} ·{' '}
-            <a href={s.license_url} target="_blank" rel="noreferrer">
-              {s.license}
-            </a>
+            {s.url ? (
+              <a href={s.url} target="_blank" rel="noreferrer" className="text-accent">
+                {s.title || s.url}
+              </a>
+            ) : (
+              <span className="text-slate-600">{s.title}</span>
+            )}
+            {s.author ? ` · ${s.author}` : ''}
+            {s.version || s.license ? (
+              <>
+                <br />
+                {s.version}{s.version && s.license ? ' · ' : ''}
+                {s.license_url ? (
+                  <a href={s.license_url} target="_blank" rel="noreferrer">{s.license}</a>
+                ) : s.license}
+              </>
+            ) : null}
+            {s.retrieved_at ? <><br />获取于 {s.retrieved_at}</> : null}
           </p>
         ))}
       </details>
+      )}
     </article>
   )
 }

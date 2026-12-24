@@ -16,6 +16,8 @@ from codeinsight.cognitive.indexing.source_store import (
 )
 
 MAX_FILE_BYTES = 2_000_000
+MAX_PREVIEW_BYTES = 25_000_000
+PREVIEW_SUFFIXES = frozenset({".pdf"})
 MAX_ENTRIES = 10000
 MAX_SEARCH_BYTES = 8_000_000
 SKIP_DIRS = frozenset(
@@ -48,8 +50,8 @@ def allowed(path: str) -> bool:
     )
 
 
-def resolve(root: str, path: str) -> Path:
-    """拒绝绝对路径、越界路径和符号链接，根目录不存在时给可恢复错误。"""
+def _contained_path(root: str, path: str) -> tuple[Path, str, Path]:
+    """校验项目内相对路径与符号链接，返回 (base, relative, target)。"""
     base = Path(root).resolve()
     relative = path.replace("\\", "/")
     if (
@@ -60,8 +62,6 @@ def resolve(root: str, path: str) -> Path:
         or ".." in relative.split("/")
     ):
         raise SourceError("文件路径不在当前项目内。", "not_found")
-    if not allowed(relative):
-        raise SourceError("该路径为缓存、二进制或敏感文件，不参与项目阅读。", "not_found")
     target = base / relative
     if not base.is_dir():
         raise SourceError("项目源码目录不可用；历史快照与教材仍可阅读。", "read_failed")
@@ -72,6 +72,40 @@ def resolve(root: str, path: str) -> Path:
             raise SourceError("不读取符号链接或目录联接。", "not_found")
     if not target.resolve().is_relative_to(base):
         raise SourceError("文件路径不在当前项目内。", "not_found")
+    return base, relative, target
+
+
+def resolve(root: str, path: str) -> Path:
+    """拒绝绝对路径、越界路径和符号链接，根目录不存在时给可恢复错误。"""
+    _base, relative, target = _contained_path(root, path)
+    if not allowed(relative):
+        raise SourceError("该路径为缓存、二进制或敏感文件，不参与项目阅读。", "not_found")
+    return target
+
+
+def resolve_preview(root: str, path: str) -> Path:
+    """解析可预览的受限二进制文件（目前仅 PDF）；复用相同越界/链接检查。"""
+    _base, relative, target = _contained_path(root, path)
+    parts = relative.split("/")
+    name = parts[-1].lower()
+    suffix = Path(name).suffix
+    if (
+        any(part.lower() in SKIP_DIRS for part in parts)
+        or name == ".env"
+        or name.startswith(".env.")
+        or name in {"id_rsa", "id_ed25519", "credentials", "credentials.json", "secrets.json"}
+        or suffix not in PREVIEW_SUFFIXES
+    ):
+        raise SourceError("该文件不在可预览范围内。", "bad_request")
+    try:
+        if not target.is_file():
+            raise SourceError("当前工作区没有这个文件。", "not_found")
+        if target.stat().st_size > MAX_PREVIEW_BYTES:
+            raise SourceError("文件超过25MB预览上限。", "outside_budget")
+    except FileNotFoundError as exc:
+        raise SourceError("当前工作区没有这个文件。", "not_found") from exc
+    except OSError as exc:
+        raise SourceError("当前文件无法读取，请确认路径和访问权限。", "read_failed") from exc
     return target
 
 

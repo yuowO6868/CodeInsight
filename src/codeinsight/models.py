@@ -192,6 +192,19 @@ class Answer:
     knowledge_sources: list[dict[str, Any]] = field(default_factory=list)
     learning_entries: list[dict[str, Any]] = field(default_factory=list)
     learning_targets: list[dict[str, Any]] = field(default_factory=list)
+    web_sources: list[dict[str, Any]] = field(default_factory=list)
+    """本回合联网搜索/读页返回的外部来源；与项目代码引用分开放。"""
+    knowledge_links: list[dict[str, Any]] = field(default_factory=list)
+    """保留字段：不再自动推荐；资料关联由主模型通过知识工具自主发起。"""
+    commentary: list[str] = field(default_factory=list)
+    """工具调用轮中模型输出的过渡说明；保留用于回看，不混入正式回答正文。"""
+    cognition: str = ""
+    """第一阶段项目认知 Agent 产出的内部认知材料；不是用户看到的正式回答。"""
+    reply_model_id: str = ""
+    """第二阶段主对话模型标识；未启用双阶段时为空。"""
+    followup_intent: str = ""
+    """续讲意图线索（visualize/example/clarify/detail/rephrase），不限制主模型判断。"""
+    followup_topic: str = ""
     reading_status: str = "none"
     knowledge_error: str | None = None
     exploration: dict[str, Any] | None = None

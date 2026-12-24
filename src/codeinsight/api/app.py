@@ -6,12 +6,15 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 
 from codeinsight import __version__
+from codeinsight.api.auto_index import auto_index_loop, reset_auto_index_state
 from codeinsight.api.code import router as code_router
+from codeinsight.api.cognition import router as cognition_router
 from codeinsight.api.conversations import router as conversations_router
 from codeinsight.api.errors import install_error_handlers
 from codeinsight.api.executions import router as executions_router
@@ -24,7 +27,9 @@ from codeinsight.api.overview import router as overview_router
 from codeinsight.api.projects import router as projects_router
 from codeinsight.api.query import router as query_router
 from codeinsight.api.relocation import recover_relocations
+from codeinsight.api.settings import router as settings_router
 from codeinsight.api.structure import router as structure_router
+from codeinsight.api.web import router as web_router
 from codeinsight.config import settings
 from codeinsight.runtime_version import runtime_status
 from codeinsight.storage.conversations import ConversationRepository
@@ -34,6 +39,7 @@ from codeinsight.storage.sqlite import db_path, ensure_schema, open_sqlite
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     path = db_path(settings.data_dir)
+    reset_auto_index_state()
     if path.exists():
         ensure_schema(path)
         with open_sqlite(path, row_factory=True) as conn:
@@ -44,7 +50,16 @@ async def lifespan(app: FastAPI):
             from codeinsight.execution.orchestrator import recover_executions
 
             recover_executions(conn)
-    yield
+    task = None
+    if settings.auto_index_interval_s > 0:
+        task = asyncio.create_task(auto_index_loop())
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 def create_app() -> FastAPI:
@@ -66,6 +81,9 @@ def create_app() -> FastAPI:
     app.include_router(structure_router)
     app.include_router(query_router)
     app.include_router(executions_router)
+    app.include_router(settings_router)
+    app.include_router(web_router)
+    app.include_router(cognition_router)
 
     @app.get("/")
     def root() -> dict[str, str | bool]:

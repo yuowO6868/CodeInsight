@@ -35,6 +35,9 @@ frontend/.vite/
 # 本机 MCP 配置（含本机绝对路径与项目名，不入库；模板见 MCP.md）
 .mcp.json
 
+# ZCode 本地计划与工作记录（不入库）
+.zcode/
+
 # 编辑器与系统
 .vscode/
 .idea/

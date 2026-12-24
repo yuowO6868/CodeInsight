@@ -8,6 +8,7 @@
 import * as projects from './projects'
 import * as concepts from './concepts'
 import * as graph from './graph'
+import * as settings from './settings'
 import { mockApi } from './mock'
 import { jsonRequest } from './client'
 import { streamQuery } from './stream'
@@ -23,6 +24,7 @@ const realApi = {
   ...projects,
   ...concepts,
   ...graph,
+  ...settings,
   query: realQuery,
   streamQuery,
 }

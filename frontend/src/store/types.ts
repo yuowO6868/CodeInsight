@@ -65,11 +65,17 @@ export interface ChatMessage {
   abstentionReason?: string
   /** 本轮的工具时间线（边流边长）。 */
   tools?: ToolTimelineItem[]
+  /** 工具调用轮的过渡说明，与正式正文分开展示。 */
+  commentary?: string[]
+  /** 第一阶段项目认知 Agent 产出的内部材料，不进入正式正文。 */
+  cognition?: string
   /** 本轮积累的证据（边流边长，右栏实时渲染）。 */
   evidence?: PanelEvidence[]
   knowledgeSources?: KnowledgeHit[]
   learningEntries?: LearningTarget[]
   learningTargets?: LearningTarget[]
+  webSources?: import('../api/types').WebSource[]
+  knowledgeLinks?: import('../api/types').KnowledgeLink[]
   knowledgeError?: string | null
   /** 编排执行元数据（契约 §16.2）。识别为开发任务时非空，渲染 ExecutionCard。 */
   execution?: import('../api/types').ExecutionMetadata | null
@@ -96,28 +102,47 @@ export interface ChatStore {
   focusRequest: string | null
   setDraft: (value: string) => void
   setFind: (value: string) => void
-  refreshConversations: (more?: boolean) => Promise<void>
+  refreshConversations: (more?: boolean, silent?: boolean) => Promise<void>
   searchConversations: (query: string, all?: boolean, archived?: boolean) => void
   openConversation: (pid: number, cid: string, focusRequest?: string) => Promise<void>
   newConversation: (pid: number) => Promise<void>
+  clearActiveConversation: () => void
+  forgetConversation: (pid: number, cid: string) => Promise<void>
   updateConversation: (cid: string, patch: Record<string, unknown>, pid?: number) => Promise<void>
   loadMore: () => Promise<void>
   pollRunning: () => Promise<void>
   restoreQuestion: (message: ChatMessage) => void
   messages: ChatMessage[]
   streaming: boolean
-  /** 连续追问用；空串 = 新会话。 */
+  /** 连续追问用；空串 = 尚未创建会话（空白启动界面）。 */
   conversationId: string
+  /** 是否处于“新建对话”的空白启动界面；此时不创建也不加载任何会话。 */
+  composing: boolean
+  /** 启动界面当前选中的项目；null = 不在项目中工作。 */
+  composeProjectId: number | null
+  /** 首次发送后等待后端确认的临时会话 ID；确认前不写进地址栏。 */
+  pendingConversationId: string | null
+  /** 进入空白启动界面；不调用任何创建会话接口。 */
+  startCompose: (pid: number | null, options?: { preserveDraft?: boolean; fresh?: boolean }) => void
+  /** 启动界面里切换项目（不打开/创建会话）。 */
+  setComposeProject: (pid: number | null) => void
+  /** 输入区联网开关：默认允许主模型按需联网，可手动关闭。 */
+  webEnabled: boolean
+  setWebEnabled: (value: boolean) => void
+  /** 输入区开发模式开关：开启后本轮强制生成待批准的执行任务（缺省关闭）。 */
+  devMode: boolean
+  setDevMode: (value: boolean) => void
   /** 当前流的中止器（"停止"按钮用）。 */
   _abortController: AbortController | null
 
-  sendMessage: (projectId: number, question: string, options?: { preserveDraft?: boolean; reading?: ReadingContext | null; origin?: import('../api/types').ActionOrigin }) => Promise<void>
+  sendMessage: (projectId: number, question: string, options?: { preserveDraft?: boolean; reading?: ReadingContext | null; origin?: import('../api/types').ActionOrigin; webEnabled?: boolean; devMode?: boolean }) => Promise<void>
   stopStreaming: () => void
   reset: () => void
   /**
    * 切到另一个项目：**按项目分别保存会话**，切回来时恢复该项目的对话。
    * 后端会话键是 `project_id:conversation_id`，所以前端也不能串台。
    */
+  activateProject: (projectId: number) => Promise<void>
   switchProject: (projectId: number) => Promise<void>
 }
 
@@ -160,8 +185,11 @@ export interface ProjectStore {
   retryIndexing: (id: number) => Promise<void>
 
   init: () => Promise<void>
+  focusProject: (id: number, options?: { activateConversation?: boolean }) => Promise<void>
   selectProject: (id: number) => Promise<void>
-  importProject: (rootPath: string, name?: string, ref?: string) => Promise<void>
+  /** 轻量轮询当前项目状态与版本；后台自动索引完成时刷新文件与版本。 */
+  refreshIndexState: () => Promise<void>
+  importProject: (rootPath: string, name?: string, ref?: string) => Promise<number | null>
   relocateProject: (id: number, rootPath: string) => Promise<boolean>
   /** 展开文件时按需拉它的符号（已拉过则直接返回）。 */
   loadSymbolsForPath: (path: string) => Promise<void>
@@ -177,9 +205,11 @@ export type RightPanel =
   | { mode: 'concept'; conceptId: string }
   | { mode: 'knowledge-tree' }
   | { mode: 'knowledge'; target: LearningTarget }
+  | { mode: 'webpage'; url: string; title?: string; snippet?: string; pageId?: number }
   | { mode: 'file'; path: string; lineno: number; version?: string; indexEpoch?: number; sourceKind?: 'workspace' | 'index'; contentSha?: string; versionMissing?: boolean }
 
 export interface WorkbenchStore {
+  workspaceKey: string | null
   tabs: Array<{ id: string; panel: RightPanel; title: string }>
   activeTab: string
   closedTabs: RightPanel[]
@@ -229,6 +259,7 @@ export interface WorkbenchStore {
   setTreeFilter: (q: string) => void
   openKnowledge: (target: LearningTarget) => void
   openKnowledgeTree: () => void
+  openWebpage: (input: { url: string; title?: string; snippet?: string; pageId?: number }) => void
   goBack: () => void
   goForward: () => void
   returnToCode: () => void

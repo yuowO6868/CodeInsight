@@ -60,10 +60,15 @@ def is_git_repo(root: Path) -> bool:
         return False
 
 
+def dirty_paths(root: Path) -> list[str]:
+    """工作区未提交的改动（含未跟踪文件），用于合入前的可读诊断。"""
+    status = _git(root, "status", "--porcelain")
+    return [line.strip() for line in status.splitlines() if line.strip()]
+
+
 def repo_is_clean(root: Path) -> bool:
     """工作区是否干净（合入前置检查：用户的未提交改动优先于一切）。"""
-    status = _git(root, "status", "--porcelain")
-    return status == ""
+    return not dirty_paths(root)
 
 
 def head_sha(root: Path) -> str:

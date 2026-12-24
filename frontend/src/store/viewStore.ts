@@ -1,14 +1,13 @@
 /**
- * 中栏视图状态：对话 / 关系图 / 变更时间线。
+ * 中栏视图状态：对话 / 文件 / 关系图 / 变更时间线。
  *
- * 单独成 store 的理由：右栏符号卡上的「在关系图中查看」要能切换**中栏**，
- * 而中栏组件反过来不拥有符号。放在 workbenchStore 会让「选中什么」和
- * 「看哪一屏」耦在一起；这里只记「看哪一屏、图以谁为中心」。
+ * `centerTab` 是全局工作区状态，不属于某个会话，也不随项目/会话切换重置；
+ * 其余字段是当前项目的关系图/时间线数据，切项目时由 `resetProjectData` 清理。
  */
 import { createStore } from 'zustand'
 import { hotState } from './hotState'
 
-export type CenterTab = 'chat' | 'graph' | 'timeline'
+export type CenterTab = 'chat' | 'files' | 'graph' | 'timeline'
 
 export interface ViewStore {
   timelineExpanded: string | null
@@ -25,21 +24,25 @@ export interface ViewStore {
   setCenterTab: (tab: CenterTab) => void
   openGraph: (qualname?: string | null) => void
   openTimeline: () => void
+  openFiles: () => void
   setGraphFocus: (qualname: string | null) => void
-  reset: () => void
+  resetProjectData: () => void
+}
+
+const projectDataReset = {
+  graphFocus: null, graphRequest: 0, timelineExpanded: null, timelineScroll: 0,
+  graphHistory: [], graphMode: 'reading',
 }
 
 export const viewStore = hotState(import.meta.hot, 'views', () => createStore<ViewStore>((set) => ({
-  timelineExpanded: null, timelineScroll: 0, graphHistory: [], graphMode: 'reading',
-  setTimelineExpanded: value => set(s => ({ timelineExpanded: typeof value === 'function' ? value(s.timelineExpanded) : value })),
+  ...projectDataReset,
   centerTab: 'chat',
-  graphFocus: null,
-  graphRequest: 0,
-
+  setTimelineExpanded: value => set(s => ({ timelineExpanded: typeof value === 'function' ? value(s.timelineExpanded) : value })),
   setCenterTab: (tab) => set({ centerTab: tab }),
   openGraph: (qualname = null) =>
     set((s) => ({ centerTab: 'graph', graphFocus: qualname, graphRequest: s.graphRequest + 1 })),
   openTimeline: () => set({ centerTab: 'timeline' }),
+  openFiles: () => set({ centerTab: 'files' }),
   setGraphFocus: (qualname) => set({ graphFocus: qualname }),
-  reset: () => set({ centerTab: 'chat', graphFocus: null, graphRequest: 0, timelineExpanded: null, timelineScroll: 0, graphHistory: [], graphMode: 'reading' }),
+  resetProjectData: () => set(projectDataReset),
 })))

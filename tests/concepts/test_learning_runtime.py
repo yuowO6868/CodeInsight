@@ -111,6 +111,7 @@ def indexed_repo(tmp_path, data_dir):
 
 
 async def test_pure_knowledge_without_project_citations_is_supported(bridge):
+    """普通知识问答不再自动注入教材正文：主模型可直接用自己的知识回答。"""
     events = []
 
     async def emit(event):
@@ -119,11 +120,12 @@ async def test_pure_knowledge_without_project_citations_is_supported(bridge):
     answer = await AgentRuntime(
         provider=FakeProvider(), registry=ToolRegistry(), learning=bridge
     ).run(project_id=1, question="SQL 是什么", emit=emit)
-    assert not answer.abstained and answer.knowledge_sources
+    assert not answer.abstained
+    assert answer.knowledge_sources == []
     assert not answer.facts and not answer.citations and not answer.inferences
     final = next(e.data for e in events if e.type == "answer")
     assert final["text"] == answer.text
-    assert final["knowledge_sources"] == answer.knowledge_sources
+    assert final["knowledge_sources"] == []
     assert events[0].type == "meta" and events[-1].type == "done"
 
 
@@ -313,7 +315,24 @@ def test_real_http_browsing_query_sse_and_project_examples(indexed_repo, monkeyp
         body = {"project_id": pid, "question": "SQL 是什么"}
         response = client.post("/query", json=body)
         assert response.status_code == 200
-        assert not response.json()["abstained"] and response.json()["knowledge_sources"]
+        # 普通问答不自动注入教材；知识来源只来自显式阅读目标或主动检索工具。
+        assert not response.json()["abstained"] and response.json()["knowledge_sources"] == []
+        first_section = topic["sections"][0]
+        explicit = client.post(
+            "/query",
+            json={
+                "project_id": pid,
+                "question": "这段是什么意思",
+                "reading_context": {
+                    "kind": "knowledge",
+                    "topic_id": topic["id"],
+                    "section_id": first_section["id"],
+                    "version": topic["version"],
+                },
+            },
+        )
+        assert explicit.status_code == 200
+        assert explicit.json()["knowledge_sources"]
         stream = client.post("/query/stream", json=body)
         frames = [s for s in stream.text.split("\n\n") if s.strip()]
         assert frames[0].startswith("event: meta") and frames[-1].startswith("event: done")

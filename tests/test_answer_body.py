@@ -126,7 +126,7 @@ async def test_explicit_limit_still_keeps_already_written_body():
     )
 
 
-async def test_regular_search_and_read_rounds_preserve_public_explanation():
+async def test_regular_search_and_read_rounds_separate_commentary_from_final_answer():
     runtime = AgentRuntime(
         provider=Script(
             [(BODY, ["read_file"]), (SUPPLEMENT, ["read_file"]), ("最终更正：成绩仍需比较。", [])]
@@ -139,8 +139,12 @@ async def test_regular_search_and_read_rounds_preserve_public_explanation():
         events.append(event)
 
     answer = await runtime.run(project_id=1, question="策略和成绩", emit=emit)
-    public = "".join(e.data["text"] for e in events if e.type == "delta")
-    assert public == answer.raw_text == BODY + "\n\n" + SUPPLEMENT + "\n\n最终更正：成绩仍需比较。"
+    # 工具调用轮的过渡正文移入 commentary，不重复进入正式回答；历史原文仍保留在 raw_text。
+    assert answer.text == "最终更正：成绩仍需比较。"
+    assert answer.commentary == [BODY, SUPPLEMENT]
+    assert answer.raw_text == BODY + "\n\n" + SUPPLEMENT + "\n\n最终更正：成绩仍需比较。"
+    commentary = [e.data["text"] for e in events if e.type == "commentary"]
+    assert commentary == [BODY, SUPPLEMENT]
     assert events[-2].data["text"] == answer.text
 
 

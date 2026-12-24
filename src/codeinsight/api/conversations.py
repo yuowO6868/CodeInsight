@@ -91,6 +91,25 @@ def patch_conversation(
         conn.close()
 
 
+@router.delete("/projects/{project_id}/conversations/{conversation_id}", status_code=204)
+def delete_conversation(project_id: int, conversation_id: str) -> None:
+    """删除会话及回合；运行中的会话返回 409，避免删掉后台仍在写的结果。"""
+    conn = connect_db(project_id)
+    try:
+        ConversationRepository(conn).delete(project_id, conversation_id)
+    except LookupError:
+        raise missing_conversation() from None
+    except ValueError:
+        raise ApiFailure(
+            status_code=409,
+            code="conversation_busy",
+            title="对话正在生成，暂时不能删除",
+            hint="先停止当前生成，再删除这段对话。",
+        ) from None
+    finally:
+        conn.close()
+
+
 @router.get("/projects/{project_id}/conversations/{conversation_id}/turns/{request_id}")
 def conversation_turn(project_id: int, conversation_id: str, request_id: str) -> dict[str, Any]:
     """按来源请求精确恢复材料，不能越过会话或项目。"""

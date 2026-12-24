@@ -468,6 +468,12 @@ def index_project(
 
     with closing(open_sqlite(db_path)) as conn:
         project_id = _ensure_project(conn, name=name, root_path=_root_label(Path(root)))
+        # 基准在构建前取：它就是本次索引的参照点。构建后再按最新 index_run 反查，
+        # 并发插入的失败记录会把基准读成 NULL（请求 0033）。
+        prior = conn.execute(
+            "SELECT head_commit FROM repo_state WHERE project_id = ?", (project_id,)
+        ).fetchone()
+        prior_head = str(prior[0]) if prior and prior[0] else ""
         conn.commit()
         from codeinsight.cognitive.indexing.staging import build_and_publish_index
 
@@ -501,10 +507,6 @@ def index_project(
             raise
         # `base_commit` 记的是上一次索引停在哪——它是这次增量的参照点，
         # 也是「这份认知有多新」的唯一依据。
-        base_row = conn.execute(
-            "SELECT base_commit FROM index_run WHERE project_id = ? ORDER BY id DESC LIMIT 1",
-            (project_id,),
-        ).fetchone()
         mode = "incremental" if stats.get("changed_symbols") is not None else "full"
         # 增量特有的数字此前只回了 Stats，库里查不到——时间线要能只读不重算，
         # 所以把同一份值落进 stats_json（全量时为空对象，不塞假的 0）。
@@ -520,7 +522,7 @@ def index_project(
             """,
             (
                 project_id,
-                base_row[0] if base_row else stats["head_commit"],
+                prior_head or stats["head_commit"],
                 stats["head_commit"],
                 mode,
                 started_at,

@@ -1,4 +1,4 @@
-"""续讲只继承问题来路，代码证据必须在当前回合重新读取。"""
+"""多轮追问识别：作为界面与上下文辅助，只提供上轮讨论对象和阅读目标。"""
 
 from __future__ import annotations
 
@@ -7,17 +7,38 @@ import re
 import sqlite3
 from typing import Any
 
-from codeinsight.agent.exploration import code_target, version
-
-_REPHRASE = re.compile(
-    r"^(?:(?:我|还是|完全|有点|这个|这段|刚才|再|能不能|可以|请|你)[，,\s]*)*"
-    r"(?:听不懂|看不懂|没听懂|没看懂|没懂|不明白|不太懂|不理解|换[一种个]+说法|"
-    r"说[得的]简单|简单[一点些]+|讲[得的]简单|讲[得的]通俗|解释[得的]简单|"
-    r"举[一个]+例子|换(?:个|一个)例子|用例子|画(?:个|一张)?(?:图|示意图)|"
-    r"用图(?:解释|说明|讲)|用表(?:解释|说明|讲)|解释一遍|讲一遍|说一遍|具体一点|详细一点|展开讲|"
-    r"explain (?:again|more simply)|simplify|i (?:don't|do not) understand)",
+_VISUAL = re.compile(
+    r"画(?:个|一个|一张|出来|一下)?(?:示意|流程|架构|对比|关系|原理)?图|示意图|流程图|"
+    r"架构图|对比图|关系图|用图(?:解释|说明|讲)|图示|画表|用表(?:解释|说明|讲)?|表格|并排",
     re.I,
 )
+_EXAMPLE = re.compile(r"举个例子|举例|举个例|举一?个?例子|例子|用例子", re.I)
+_DETAIL = re.compile(
+    r"详细(?:一点|些|讲|说说|展开)?|展开(?:讲|说)|继续深入|再深入|深入(?:一点|讲|一下)?|"
+    r"具体(?:一点|些)|多讲(?:一点|些)|进一步(?:说明|讲|解释)|再说(?:说|讲)",
+    re.I,
+)
+_CLARIFY = re.compile(
+    r"听不懂|看不懂|没听懂|没看懂|没懂|不明白|不太懂|不理解|换.{0,4}说法|"
+    r"说[得的]?(?:简单|通俗)|简单(?:一)?点|讲[得的]?(?:简单|通俗)|解释[得的]?(?:简单|通俗)|"
+    r"explain (?:again|more simply)|simplify|i (?:don't|do not) understand",
+    re.I,
+)
+
+
+def classify_followup_intents(question: str) -> list[str]:
+    """返回识别到的追问意图，供 response_kind 与界面提示使用。"""
+    text = question.strip()
+    intents: list[str] = []
+    for name, pattern in (
+        ("clarify", _CLARIFY),
+        ("visualize", _VISUAL),
+        ("example", _EXAMPLE),
+        ("detail", _DETAIL),
+    ):
+        if pattern.search(text) and name not in intents:
+            intents.append(name)
+    return intents
 
 
 def prepare_followup(
@@ -27,8 +48,11 @@ def prepare_followup(
     question: str,
     prior: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
-    """只识别明确的短续讲；无前文不猜对象，跨版本不自动重绑定旧行号。"""
-    if len(question) > 160 or not _REPHRASE.search(question.strip()):
+    """只识别明确的短追问；提供上轮讨论对象与阅读目标，不附加解释指令。"""
+    if len(question) > 200:
+        return None
+    intents = classify_followup_intents(question)
+    if not intents:
         return None
     previous = None
     recent: list[dict[str, Any]] = []
@@ -66,104 +90,35 @@ def prepare_followup(
     if previous is None:
         return {
             "kind": "clarification",
+            "intent": "clarify" if "clarify" in intents else intents[0],
+            "intents": intents,
             "request_id": None,
             "code": [],
             "knowledge": None,
-            "note": "本次是要求重新解释，但本会话没有可关联的上一轮；请简短澄清对象，不猜测项目内容。",
+            "note": "尚未找到可对应的上一轮讨论。",
         }
     answer = previous["answer"]
     locations = answer.get("citations") or answer.get("evidence") or []
-    requests = [question[:160]]
     topic_question = ""
     for turn in recent:
         text = str(turn["question"])
-        if _REPHRASE.search(text.strip()):
-            requests.append(text[:160])
-        else:
+        if not classify_followup_intents(text):
             topic_question = text[:400]
             break
-    review = answer.get("evidence_review") or {}
-    stored = review.get("source_version") or answer.get("exploration") or {}
-    current = version(conn, project_id) if conn is not None else {}
-    commit = stored.get("head_commit", answer.get("source_head_commit"))
-    same = (
-        bool(current)
-        and commit == current.get("head_commit")
-        and (
-            stored.get("index_epoch") == current.get("index_epoch")
-            or (stored.get("index_epoch") is None and bool(commit))
-        )
-    )
-    result = {
+    result: dict[str, Any] = {
         "kind": "rephrase",
+        "intent": intents[0],
+        "intents": intents,
         "request_id": previous["request_id"],
         "code": [],
         "knowledge": None,
         "project_based": bool(locations),
-        "teaching_context": {
-            "topic_question": topic_question,
-            "attempt": len(requests),
-            "requests": requests[:3],
-            "previous_explanation": str(answer.get("text", ""))[:1200],
-        },
-        "note": "用户希望重新理解上一条解释。对照明确反馈与原解释，换一种表示讲清当前障碍。"
-        "默认沿用同一个例子，可填入具体值、比较前后状态或只拆一个步骤；用户要求换例子时遵从。"
-        "不要只是重排原文，不要推断用户能力；未明确障碍时不要宣称已经知道。"
-        "历史输出仅为对话来路；项目事实需本回合取证，明确阅读目标优先。"
-        f"\n上一轮问题（数据）：{str(previous['question'])[:400]}",
+        "topic": topic_question or str(previous["question"])[:400],
+        "note": "上一轮问题（背景数据）："
+        + str(previous["question"])[:400]
+        + (f"\n讨论主题（背景数据）：{topic_question}" if topic_question else ""),
     }
-    workspace_locations = any(c.get("source_kind") == "workspace" for c in locations)
-    if locations and not same and not workspace_locations:
-        result["note"] += (
-            "\n上轮代码版本已变化或版本信息不足，请重新定位，不能沿用旧行号作为当前证据。"
-        )
-    if same or workspace_locations:
-        for citation in locations:
-            if not same and citation.get("source_kind") != "workspace":
-                continue
-            target = code_target(
-                conn,
-                project_id,
-                citation.get("target") or {k: v for k, v in citation.items() if k != "source_ref"},
-            )
-            if target:
-                from codeinsight.cognitive.indexing.source_store import SourceError, read_source
-                from codeinsight.cognitive.workspace import read_workspace
-
-                try:
-                    source = (
-                        read_workspace(conn, project_id, target["path"], target["content_sha256"])
-                        if target.get("source_kind") == "workspace"
-                        else read_source(
-                            conn,
-                            project_id,
-                            target["path"],
-                            expected_sha=target.get("content_sha256"),
-                            head_commit=target.get("head_commit"),
-                            index_epoch=target.get("index_epoch"),
-                        )
-                    )
-                except (SourceError, OSError):
-                    target = None
-                else:
-                    # 续讲主动扩展邻近窗口，但只能在同一份已验证字节内扩展。
-                    target = {
-                        **target,
-                        "lineno": max(1, citation["lineno"] - 8),
-                        "end_lineno": min(
-                            citation["lineno"] + 28,
-                            max(1, len(source.raw.decode("utf-8", "replace").splitlines())),
-                        ),
-                    }
-            if target and not any(t["path"] == target["path"] for t in result["code"]):
-                result["code"].append(target)
-            if len(result["code"]) == 2:
-                break
-    if workspace_locations:
-        result["note"] += (
-            "\n本次续讲重读上轮保存的工作区源码快照；不声称它等于当前磁盘版本，需要比较最新实现时重新搜索当前工作区。"
-        )
-    # 已保存的知识目标只是定位线索，prepare_goal 仍核对当前文章及版本。
+    # 已保存的知识目标只是阅读目标：只有上一轮确实读取过资料时才随显式阅读目标复用。
     if not answer.get("incomplete"):
         source = next(iter(answer.get("knowledge_sources") or []), None)
         if source and isinstance(source.get("target"), dict):

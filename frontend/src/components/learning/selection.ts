@@ -1,7 +1,11 @@
 /** 用现有 Markdown AST 映射回原文位置，DOM 文字只作预览。 */
 import type { KnowledgeTopic, KnowledgeReadingContext } from '../../api/types'
+import { RICH_LANGS } from '../rich/blocks'
+
+const RICH_FENCE = new Set<string>(RICH_LANGS)
+
 interface SourceNode {
-  type: string; value?: string; alt?: string; children?: SourceNode[]
+  type: string; value?: string; alt?: string; lang?: string | null; children?: SourceNode[]
   position?: { start: { offset?: number }; end: { offset?: number } }
   data?: Record<string, unknown>
 }
@@ -25,18 +29,21 @@ export function textOffsets(raw: string, value: string, base: number): number[] 
   }
   return offsets
 }
-export function sourcePositions() {
-  return (tree: SourceNode, file: { value: unknown }) => {
+export function sourcePositions(options: { base?: number } = {}) {
+  const offsetBase = options.base ?? 0
+  return () => (tree: SourceNode, file: { value: unknown }) => {
     const source = String(file.value)
     const visit = (node: SourceNode) => {
       const from = node.position?.start.offset, to = node.position?.end.offset
       if (node.type === 'image' && node.alt && from !== undefined && to !== undefined) {
         const raw = source.slice(from, to)
-        const offsets = textOffsets(raw.slice(2), node.alt, from + 2)
+        const offsets = textOffsets(raw.slice(2), node.alt, from + 2 + offsetBase)
         if (offsets) node.data = { ...node.data, hProperties: { 'data-source-map': JSON.stringify(offsets) } }
       }
-      if (node.value !== undefined && from !== undefined && to !== undefined) {
-        let raw = source.slice(from, to), base = from, value = node.value
+      // 富内容块不属于教材正文选区；跳过它们，避免把图表/交互的源文本映射成原文。
+      const richFence = node.type === 'code' && typeof node.lang === 'string' && RICH_FENCE.has(node.lang.toLowerCase())
+      if (!richFence && node.value !== undefined && from !== undefined && to !== undefined) {
+        let raw = source.slice(from, to), base = from + offsetBase, value = node.value
         if (node.type === 'inlineCode') {
           const fence = /^`+/.exec(raw)?.[0].length ?? 0
           base += fence; raw = raw.slice(fence, -fence).replace(/\n/g, ' ')

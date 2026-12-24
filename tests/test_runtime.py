@@ -319,3 +319,19 @@ async def test_follow_up_turn_sees_history() -> None:
     second = provider.calls[1]
     assert second[0]["content"] == "第一问"
     assert second[-1]["content"] == "第二问"
+
+
+@pytest.mark.asyncio
+async def test_length_truncated_thinking_reports_budget_instead_of_generic_empty() -> None:
+    provider = FakeProvider(
+        [
+            [
+                StreamChunk(reasoning_content="很长的思考" * 50, finish_reason="length"),
+            ]
+        ]
+    )
+    runtime = AgentRuntime(provider=provider, registry=ToolRegistry([]))
+    answer, _events = await _run(runtime)
+    assert answer.incomplete is True
+    assert "思考过程" in answer.text
+    assert "没有留下最终答案" in answer.text

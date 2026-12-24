@@ -3,11 +3,12 @@
 from typing import Any
 
 from fastapi import APIRouter, Query
+from fastapi.responses import FileResponse
 
 from codeinsight.api.errors import ApiFailure
 from codeinsight.api.projects import connect_db, require_project
 from codeinsight.cognitive.indexing.source_store import SourceError, read_source
-from codeinsight.cognitive.workspace import read_workspace
+from codeinsight.cognitive.workspace import read_workspace, resolve_preview
 
 router = APIRouter(tags=["code"])
 
@@ -85,3 +86,38 @@ def read_code(
         }
     finally:
         conn.close()
+
+
+@router.get("/projects/{project_id}/file-raw")
+def read_raw_file(project_id: int, path: str) -> FileResponse:
+    """安全预览受限的原始文件（PDF），不返回目录清单或任意二进制。"""
+    conn = connect_db(project_id)
+    try:
+        require_project(conn, project_id)
+        row = conn.execute("SELECT root_path FROM project WHERE id=?", (project_id,)).fetchone()
+    finally:
+        conn.close()
+    try:
+        target = resolve_preview(str(row[0]) if row else "", path)
+    except SourceError as exc:
+        raise ApiFailure(
+            status_code=404
+            if exc.code == "not_found"
+            else 413
+            if exc.code == "outside_budget"
+            else 400
+            if exc.code == "bad_request"
+            else 409,
+            code="not_found"
+            if exc.code == "not_found"
+            else "bad_request"
+            if exc.code in {"bad_request", "outside_budget"}
+            else "reading_invalid",
+            title="无法预览该文件",
+            hint=str(exc),
+        ) from exc
+    return FileResponse(
+        target,
+        media_type="application/pdf",
+        headers={"Cache-Control": "no-store"},
+    )

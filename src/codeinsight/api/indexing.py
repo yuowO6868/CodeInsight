@@ -44,6 +44,21 @@ def _git_head(root_path: str, ref: str | None) -> str | None:
     return out.stdout.strip() or None
 
 
+def ref_head(root_path: str, ref: str | None) -> str | None:
+    """取被索引 ref 的当前位置；ref 取不到时退回仓库 HEAD。
+
+    `ref` 为空表示索引时未指定分支（跟随 HEAD）；指定了分支/tag 时只比较该 ref，
+    避免拿索引时的分支去比别的分支而永远显示过期。
+    """
+    for target in (ref, "HEAD") if ref else ("HEAD",):
+        if not target:
+            continue
+        commit = _git_head(root_path, target)
+        if commit:
+            return commit
+    return None
+
+
 def _default_concepts_dir() -> Path | None:
     """B 线概念本体的默认位置。
 

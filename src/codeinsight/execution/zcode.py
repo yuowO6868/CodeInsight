@@ -11,8 +11,11 @@ cwd 指向隔离 worktree、stdin 接 DEVNULL。
 若本机有 `zcode` shim，command=zcode、extra_args 留空即可。
 
 事件 schema 与 Claude Code **不同**（`{type, payload, seq}` 包络）：
-- 工具进度：`tool.call.started / completed / failed`（payload.toolName）
-- 回合终点：`turn.completed` / `turn.failed`
+- 工具进度：`tool.updated`，一次工具调用连续出现多帧——
+  `kind=scheduled` 带 `toolName` + `input`（参数只在这里，含 file_path/command），
+  `kind=started` 也有 `toolName` 但 `input` 为 null，`kind=result/batch` 没有工具名。
+  所以进度以 scheduled 为准，同一 toolCallId 的后续帧跳过（见 take_progress）。
+- 回合终点：`turn.completed` / `turn.failed`；另有平铺 `result` 帧作兜底。
 解析保持宽容（ADR 0012）：不认识的形状跳过——进度流断了不毁执行；
 成败以 turn 终点帧 + 退出码 + git 收尾为准。
 """
@@ -58,9 +61,7 @@ def parse_stream_line(line: str) -> tuple[ExecutionProgress | None, dict | None]
         summary = str(payload.get("response") or payload.get("content") or "").strip()
         return None, {"ok": True, "summary": summary, "error": None}
     if kind == "turn.failed":
-        detail = str(
-            payload.get("error") or payload.get("reason") or "zcode 回合失败"
-        )
+        detail = str(payload.get("error") or payload.get("reason") or "zcode 回合失败")
         return None, {"ok": False, "summary": "", "error": detail}
     if kind == "result":
         # claude 风格的平铺终点帧（zcode 新版也有）：response 直接在顶层。
@@ -72,21 +73,47 @@ def parse_stream_line(line: str) -> tuple[ExecutionProgress | None, dict | None]
         }
 
     if kind == "tool.updated":
-        # 真实帧形：{toolCallId, toolName, input, kind: started|completed|…}。
-        # 只在 started 发进度——completed/failed 的更新会把时间线刷成双行。
-        if payload.get("kind") not in (None, "started"):
+        # 真机帧（2026-12-24 录制）：
+        #   kind=scheduled 带 toolName + input（参数只在这一帧）
+        #   kind=started   带 toolName，input 为 null
+        #   kind=result/batch 没有 toolName
+        # 参数在 scheduled 帧里；同一 toolCallId 的多帧由 take_progress 去重。
+        if payload.get("kind") not in (None, "started", "scheduled"):
             return None, None
-        tool = str(payload.get("toolName") or payload.get("name") or "tool")
+        tool = str(payload.get("toolName") or payload.get("name") or "").strip()
+        if not tool:
+            return None, None
         args = payload.get("input") if isinstance(payload.get("input"), dict) else {}
         file = args.get("file_path") or args.get("path") or args.get("notebook_path")
         detail = ""
         if tool.lower() in ("bash", "run") and isinstance(args.get("command"), str):
             detail = args["command"][:80]
+        call_id = payload.get("toolCallId")
         return (
-            ExecutionProgress(kind="tool", tool=tool, file=str(file) if file else None, detail=detail),
+            ExecutionProgress(
+                kind="tool",
+                tool=tool,
+                file=str(file) if file else None,
+                detail=detail,
+                call_id=str(call_id) if call_id else "",
+            ),
             None,
         )
     return None, None
+
+
+def take_progress(seen_calls: set[str], progress: ExecutionProgress) -> bool:
+    """同一 toolCallId 只放行第一帧；没有 call_id 的帧一律放行。
+
+    zcode 的 scheduled 帧先到（带参数），started 帧后到（空参数）——
+    放行第一帧既保住文件/命令信息，又避免时间线每个工具刷两行。
+    """
+    if not progress.call_id:
+        return True
+    if progress.call_id in seen_calls:
+        return False
+    seen_calls.add(progress.call_id)
+    return True
 
 
 class ZcodeDriver:
@@ -142,6 +169,7 @@ class ZcodeDriver:
         deadline = started + max(request.timeout_s, 1)
         terminal: dict | None = None
         timed_out = False
+        seen_calls: set[str] = set()
 
         async def drain_stderr() -> bytes:
             return await proc.stderr.read() if proc.stderr else b""
@@ -164,7 +192,7 @@ class ZcodeDriver:
                 if not line:
                     break
                 progress, final = parse_stream_line(line.decode("utf-8", errors="replace"))
-                if progress is not None:
+                if progress is not None and take_progress(seen_calls, progress):
                     _emit(progress)
                 if final is not None:
                     terminal = final
@@ -189,7 +217,11 @@ class ZcodeDriver:
             ok, summary, error = False, "", f"执行超时（>{request.timeout_s}s），已终止"
         elif terminal is not None:
             ok, summary, error = terminal["ok"], terminal["summary"], terminal["error"]
-            if not terminal["ok"] and terminal.get("error") is None and proc.returncode not in (0, None):
+            if (
+                not terminal["ok"]
+                and terminal.get("error") is None
+                and proc.returncode not in (0, None)
+            ):
                 error = f"zcode 退出码 {proc.returncode}"
         else:
             # 没有 turn 终点帧：按进程结果判断（宽容——有些版本终点帧缺失）。

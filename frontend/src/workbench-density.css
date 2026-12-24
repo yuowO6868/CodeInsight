@@ -24,10 +24,6 @@
 .workbench-header h1{font-size:15px}.workbench-header nav button{font-size:14px}
 .workbench-header nav svg{width:16px;height:16px}
 .wb-left{background:#f6f8fa}.wb-left>.wb-panel-surface>aside{background:transparent;border:0}
-.wb-left>.wb-panel-surface>aside>div:first-child{padding:12px 12px 6px;border:0}
-.wb-left>.wb-panel-surface>aside>nav{border:0;padding:6px 10px}
-.wb-left>.wb-panel-surface>aside>nav button{border:0;font-size:14px;padding:6px 12px;background:transparent}
-.wb-left>.wb-panel-surface>aside>nav button[aria-pressed=true]{background:#e4eef5;color:#087fac}
 .wb-left>.wb-panel-surface>aside>div:last-child{border:0}
 .wb-center,.wb-center>section,.wb-center [data-chat-scroll]{background:#fff}
 .wb-materials>.wb-panel-surface>aside{border-left:0}.wb-full .learning-article{max-width:780px}

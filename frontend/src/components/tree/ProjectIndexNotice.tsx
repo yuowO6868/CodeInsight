@@ -3,6 +3,7 @@ import { useStore } from 'zustand'
 import { AlertCircle, CheckCircle2, LoaderCircle, X } from 'lucide-react'
 import { projectStore } from '../../store/projectStore'
 import { layoutStore } from '../../store/layoutStore'
+import { viewStore } from '../../store/viewStore'
 import type { ProjectSummary } from '../../api/types'
 import RelocateProjectDialog from './RelocateProjectDialog'
 
@@ -34,7 +35,8 @@ export default function ProjectIndexNotice() {
   const wait = seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
   const viewFiles = async () => {
     if (current !== projectId) await projectStore.getState().selectProject(projectId)
-    layoutStore.setState({ sidebar: 'files', left: true, full: false })
+    viewStore.getState().openFiles()
+    layoutStore.setState({ left: true, full: false })
   }
 
   return <>

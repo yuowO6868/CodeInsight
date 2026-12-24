@@ -137,7 +137,7 @@ async def test_failed_read_retries_and_no_evidence():
     provider = Script([[{"path": "missing.py"}]] * 6)
     answer = await runtime(reader, provider).run(project_id=1, question="分析这个函数")
     assert len(reader.calls) == 3 and not answer.citations and "未核实" in answer.text
-    assert "未命中不等于不存在" in str(provider.history[-1])
+    assert "本轮工具调用已结束" in str(provider.history[-1])
 
 
 async def test_mutating_tool_never_reused():
@@ -240,4 +240,4 @@ async def test_budget_closes_tools_before_continuation():
     )
     assert len(reader.calls) == 1 and len(provider.history) == 3
     assert "初步结论，仍需核对数据。" in answer.text and not answer.incomplete
-    assert "未执行" in str(provider.history[1][0])
+    assert "工具调用预算已达上限" in str(provider.history[1][0])

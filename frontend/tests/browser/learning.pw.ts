@@ -10,10 +10,12 @@ test('真实 API 的知识阅读、续问、往返和项目隔离', async ({ pag
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto('/')
-  await page.getByRole('navigation', { name: '左栏内容' }).getByRole('button', { name: '文件', exact: true }).click()
+  await page.getByRole('navigation', { name: '工作台视图' }).getByRole('button', { name: '文件', exact: true }).click()
   const reader = page.locator('aside').last()
   await page.getByTestId('tree-file').filter({ hasText: 'store.py' }).click()
+  await page.getByRole('button', { name: '在右侧打开', exact: true }).click()
   await expect(reader.getByText('只读源码窗口', { exact: false })).toBeVisible()
+  await page.getByRole('navigation', { name: '工作台视图' }).getByRole('button', { name: '对话', exact: true }).click()
   const input = page.locator('.wb-center textarea').first()
   await input.fill('SQL 是什么')
   await page.getByRole('button', { name: '发送', exact: true }).click()
@@ -77,12 +79,10 @@ test('真实 API 的知识阅读、续问、往返和项目隔离', async ({ pag
     project_id: 1,
   })
   await expect(page.getByRole('button', { name: '发送', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '选择项目', exact: true }).click()
-  await page.getByRole('option', { name: /example-other/ }).click()
+  await page.getByRole('button', { name: 'example-other', exact: true }).click()
   await expect(page.getByText('结合代码 store.py:1 提问', { exact: false })).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'SQL', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '选择项目', exact: true }).click()
-  await page.getByRole('option', { name: /example-main/ }).click()
+  await page.getByRole('button', { name: 'example-main', exact: true }).click()
   await expect(page.getByRole('link', { name: 'SQL', exact: true }).first()).toBeVisible()
   expect(errors).toEqual([])
 })
@@ -97,7 +97,7 @@ test('Provider 故障后教材仍能阅读，错误目标有可解释降级', as
   await expect(
     reader.getByRole('heading', { name: 'SQL 是什么：数据库、表、行与列' }),
   ).toBeVisible()
-  await reader.getByRole('button', { name: '教材目录', exact: true }).click()
+  await reader.getByRole('button', { name: '知识库', exact: true }).click()
   await reader.getByRole('textbox', { name: '搜索知识' }).fill('React state 是什么')
   await reader.getByRole('button', { name: '搜索章节', exact: true }).click()
   await expect(reader.getByRole('button').filter({ hasText: 'State' }).first()).toBeVisible()
@@ -180,7 +180,7 @@ test('长回答保留代码与阅读入口，顶栏切换后对话仍在', async
         .join(''),
     })
   })
-  await page.getByRole('textbox').last().fill('SQL 是什么？可以举个例子吗？')
+  await page.locator('.wb-center textarea').fill('SQL 是什么？可以举个例子吗？')
   await page.getByRole('button', { name: '发送', exact: true }).click()
   const heading = page.getByRole('heading', { name: 'SQL，把需求写成查询', exact: true })
   await expect(heading).toBeVisible()
@@ -219,5 +219,177 @@ test('长回答保留代码与阅读入口，顶栏切换后对话仍在', async
   await expect(
     page.locator('aside').last().getByRole('heading', { name: topic.title, exact: true }),
   ).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('网页引用打开右侧网页资料并收藏，统一知识库展示三类资料并可生成专题', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route('**/api/knowledge/library*', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        version: 'library-v1',
+        textbooks: [
+          {
+            title: 'Python',
+            kind: 'textbook',
+            topics: [
+              {
+                id: 'python-exceptions',
+                title: 'Python 异常处理',
+                summary: '异常与错误处理基础',
+                version: 'v1',
+                href: '/learn/python-exceptions',
+              },
+            ],
+          },
+        ],
+        topics: [
+          {
+            id: 'topic-3',
+            title: '手眼标定与坐标变换',
+            summary: '结合 UR5 源码与 OpenCV 原理生成的专题',
+            kind: 'topic',
+            version: 'v1',
+            href: '/learn/topic-3',
+            source_type: 'project',
+            source_url: '',
+            project_id: 1,
+            section_count: 4,
+          },
+        ],
+        references: [
+          {
+            id: 'reference-2',
+            title: 'OpenCV 标定文档',
+            summary: 'solvePnP 与手眼标定说明',
+            kind: 'reference',
+            version: 'v1',
+            href: '/learn/reference-2',
+            source_type: 'web',
+            source_url: 'https://docs.opencv.org/4.x/d9/d0c/group__calib3d.html',
+            project_id: 1,
+          },
+        ],
+      }),
+    })
+  })
+  await page.route('**/api/web/page', async route => {
+    const body = JSON.parse(route.request().postData() || '{}')
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        page: {
+          id: 7,
+          url: body.url,
+          title: 'OpenCV 文档',
+          content: '网页正文：solvePnP 根据 3D-2D 对应点估计物体位姿，是手眼标定的基础。',
+          summary: 'solvePnP 说明',
+          site_name: 'docs.opencv.org',
+          fetched_at: '2026-12-23T00:00:00Z',
+        },
+        fetched: true,
+        error: null,
+        code: null,
+      }),
+    })
+  })
+  await page.route('**/api/web/save', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        topic: {
+          id: 'reference-9',
+          title: 'OpenCV 文档',
+          version: 'v1',
+          href: '/learn/reference-9',
+          sections: [],
+        },
+        has_content: true,
+        fetched: true,
+        error: null,
+      }),
+    })
+  })
+  await page.route('**/api/query/stream', async route => {
+    const events = [
+      ['meta', { conversation_id: 'web-ui-fixture' }],
+      [
+        'answer',
+        {
+          text: '可以先看 [OpenCV 文档](https://docs.opencv.org/4.x/d9/d0c/group__calib3d.html)，再对照项目里的手眼变换。',
+          facts: [],
+          inferences: [],
+          citations: [],
+          abstained: false,
+          web_sources: [
+            {
+              title: 'OpenCV 文档',
+              url: 'https://docs.opencv.org/4.x/d9/d0c/group__calib3d.html',
+              snippet: 'solvePnP 说明',
+              site_name: 'docs.opencv.org',
+              source: 'web_search',
+            },
+          ],
+          knowledge_links: [
+            {
+              topic_id: 'topic-3',
+              section_id: null,
+              title: '手眼标定与坐标变换',
+              version: 'v1',
+              href: '/learn/topic-3',
+              kind: 'topic',
+              summary: '结合 UR5 源码生成的专题',
+            },
+          ],
+        },
+      ],
+      ['done', { abstained: false }],
+    ]
+    await route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join(''),
+    })
+  })
+
+  await page.goto('/learn/sql-database')
+  const reader = page.locator('aside').last()
+  await expect(reader.getByRole('heading', { name: 'SQL 是什么：数据库、表、行与列', exact: true })).toBeVisible()
+  await reader.getByRole('button', { name: '知识库', exact: true }).click()
+  await expect(reader.locator('h3').filter({ hasText: '知识库' })).toBeVisible()
+  await expect(reader.getByRole('tab', { name: /全部/ })).toContainText('3')
+  await expect(reader.getByRole('tab', { name: /基础教材/ })).toContainText('1')
+  await expect(reader.getByRole('tab', { name: /项目专题/ })).toContainText('1')
+  await expect(reader.getByText('手眼标定与坐标变换', { exact: true })).toBeVisible()
+  await expect(reader.getByText('OpenCV 标定文档', { exact: true })).toBeVisible()
+  await reader.getByRole('tab', { name: /项目专题/ }).click()
+  await expect(reader.getByText('手眼标定与坐标变换', { exact: true })).toBeVisible()
+  await expect(reader.getByText('Python 异常处理', { exact: true })).toHaveCount(0)
+  await expect(reader.getByText('OpenCV 标定文档', { exact: true })).toHaveCount(0)
+
+  await reader.getByRole('button', { name: '生成项目专题', exact: true }).click()
+  const input = page.locator('.wb-center textarea').first()
+  await expect(input).toHaveValue(/save_knowledge_topic/)
+  await input.fill('solvePnP 和手眼标定是什么关系？')
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  const citation = page.locator('a.web-citation')
+  await expect(citation).toBeVisible()
+  await expect(citation).toHaveAttribute('title', /docs\.opencv\.org/)
+  await expect(page.getByRole('navigation', { name: '网页来源' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: '相关知识资料' })).toBeVisible()
+  await citation.click()
+  await expect(reader.getByRole('heading', { name: 'OpenCV 文档', exact: true })).toBeVisible()
+  await expect(reader.getByText('solvePnP 根据 3D-2D 对应点估计物体位姿', { exact: false })).toBeVisible()
+  await expect(
+    reader.getByRole('link', { name: 'https://docs.opencv.org/4.x/d9/d0c/group__calib3d.html' }),
+  ).toBeVisible()
+  await reader.getByRole('button', { name: '收藏到知识库', exact: true }).click()
+  await expect(reader.getByRole('status').filter({ hasText: '已收藏为参考资料' })).toBeVisible()
+  await expect(reader.getByRole('button', { name: '打开资料', exact: true })).toBeVisible()
   expect(errors).toEqual([])
 })

@@ -65,7 +65,7 @@ def recover_relocations(conn: sqlite3.Connection) -> None:
         "UPDATE index_run SET finished_at = datetime('now'), ok = 0, "
         "stats_json = json_set(stats_json, '$.error', ?) "
         "WHERE finished_at IS NULL AND json_valid(stats_json) "
-        "AND json_extract(stats_json, '$.operation') IN ('relocate', 'import')",
+        "AND json_extract(stats_json, '$.operation') IN ('relocate', 'import', 'auto')",
         ("服务重启中断了索引，原记录已保留，请重试。",),
     )
     conn.commit()

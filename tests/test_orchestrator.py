@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import time
 from pathlib import Path
@@ -15,23 +14,9 @@ import pytest
 
 from codeinsight.config import settings
 from codeinsight.execution import orchestrator, worktree
-from codeinsight.execution.planner import build_plan, classify, gate_is_dev_task
+from codeinsight.execution.planner import normalize_plan
 from codeinsight.storage.sqlite import db_path, ensure_schema, open_sqlite
 from fake_driver import FakeDriver
-
-
-class FakeProvider:
-    """照 test_runtime.py 的假模型形状：返回预置的 complete 文本。"""
-
-    model_id = "fake-model@1"
-
-    def __init__(self, replies: list[str]) -> None:
-        self.replies = list(replies)
-        self.calls: list[str] = []
-
-    async def complete(self, system, messages, **_kw) -> str:
-        self.calls.append(str(messages[-1].get("content", "")))
-        return self.replies.pop(0) if self.replies else "{}"
 
 
 @pytest.fixture
@@ -74,45 +59,37 @@ def _use_fake_driver(monkeypatch: pytest.MonkeyPatch, driver: FakeDriver) -> Non
     monkeypatch.setattr(orchestrator, "driver_from_settings", lambda: driver)
 
 
-# ─── 计划器 ───────────────────────────────────────────────────
+# ─── 计划归一 ─────────────────────────────────────────────────
 
 
-def test_gate_catches_dev_intent_and_lets_questions_pass() -> None:
-    assert gate_is_dev_task("帮我给 API 加个限流")
-    assert gate_is_dev_task("修复登录页面的空指针")
-    assert not gate_is_dev_task("对话流程是怎么走的？")
-    assert not gate_is_dev_task("jwt 是什么意思")
+def test_normalize_plan_drops_unknown_and_invalid_fields() -> None:
+    plan = normalize_plan(
+        {
+            "intent": "加限流",
+            "files": ["backend/api.py", 5, None, " backend/api.py ", ""],
+            "approach": "中间件",
+            "risks": ["误伤", "", 7],
+            "extra": "丢弃",
+        },
+        "帮我加限流",
+    )
+    assert plan == {
+        "intent": "加限流",
+        "files": ["backend/api.py"],
+        "approach": "中间件",
+        "risks": ["误伤"],
+    }
 
 
-@pytest.mark.asyncio
-async def test_classify_via_llm_and_degrades_safe() -> None:
-    assert await classify("帮我修 X", FakeProvider(['{"dev_task": true}'])) is True
-    assert await classify("帮我修 X", FakeProvider(['{"dev_task": false}'])) is False
-    # 坏输出 / 抛错都降级为 False（宁可漏判不可误判）
-    assert await classify("帮我修 X", FakeProvider(["not json"])) is False
-
-
-@pytest.mark.asyncio
-async def test_build_plan_normalizes_output() -> None:
-    provider = FakeProvider([
-        json.dumps({"intent": "加限流", "files": ["backend/api.py", 5, None],
-                    "approach": "中间件", "risks": ["误伤"], "extra": "丢弃"})
-    ])
-    plan = await build_plan("帮我加限流", provider, "backend/api.py:42 stream_chat")
-    assert plan["files"] == ["backend/api.py"]
-    assert plan["intent"] == "加限流"
-    assert "extra" not in plan
-
-
-@pytest.mark.asyncio
-async def test_build_plan_falls_back_to_minimal() -> None:
-    class Boom(FakeProvider):
-        async def complete(self, *a, **kw) -> str:
-            raise RuntimeError("llm down")
-
-    plan = await build_plan("帮我修 X", Boom([]), "")
-    assert plan["intent"] == "帮我修 X"
-    assert plan["files"] == []
+def test_normalize_plan_falls_back_to_minimal() -> None:
+    assert normalize_plan({}, "帮我修 X") == {
+        "intent": "帮我修 X",
+        "files": [],
+        "approach": "",
+        "risks": [],
+    }
+    assert normalize_plan("not a dict", "帮我修 X")["files"] == []
+    assert normalize_plan({"files": "not a list", "risks": None}, "q")["files"] == []
 
 
 # ─── 状态机 ───────────────────────────────────────────────────
@@ -233,3 +210,229 @@ def test_merge_requires_clean_user_repo(
         orchestrator.transition(pid, row["id"], "merge")
     assert exc.value.status_code == 409
     (mini_repo_indexed["repo"] / "draft.txt").unlink()
+
+
+# ─── 开发任务提醒（不是硬闸门，只附加一句提醒）────────────────
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "为 TaskBoard 增加任务优先级功能，要求字段默认 medium",
+        "帮我修复 TaskBoard 前端删除已完成任务后统计不更新的缺陷",
+        "请给 app.py 加一个限流函数",
+        "implement priority filter for tasks",
+    ],
+)
+def test_dev_task_hint_matches_modification_requests(question: str) -> None:
+    from codeinsight.execution.planner import dev_task_hint
+
+    assert "propose_execution" in dev_task_hint(question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "对话流程是怎么走的？",
+        "为什么删除任务后统计不更新？",
+        "这个函数的原理是什么",
+        "帮我看看这个项目有哪些模块",
+        "如何理解这里的状态机",
+    ],
+)
+def test_dev_task_hint_skips_questions(question: str) -> None:
+    from codeinsight.execution.planner import dev_task_hint
+
+    assert dev_task_hint(question) == ""
+
+
+# ─── 回合回写与执行事实（请求 0033）───────────────────────────
+
+
+def _seed_turn_with_execution(data: Path, project_id: int, task_id: str, cid: str) -> None:
+    import json as _json
+
+    conn = open_sqlite(db_path(data), row_factory=True)
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO conversation(project_id, id, title) VALUES (?, ?, ?)",
+            (project_id, cid, "执行测试"),
+        )
+        conn.execute(
+            "INSERT INTO conversation_turn(project_id, conversation_id, request_id, question,"
+            " answer_json, status) VALUES (?, ?, ?, ?, ?, 'completed')",
+            (
+                project_id,
+                cid,
+                "req-1",
+                "改 app",
+                _json.dumps(
+                    {
+                        "text": "计划已准备好，等待批准。",
+                        "execution": {
+                            "task_id": task_id,
+                            "status": "planned",
+                            "plan": {"intent": "x", "files": [], "approach": "", "risks": []},
+                            "progress": [],
+                            "diff_summary": None,
+                            "change_card": None,
+                            "summary": "",
+                            "error": None,
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _turn_answer(data: Path, cid: str) -> dict:
+    import json as _json
+
+    conn = open_sqlite(db_path(data), row_factory=True)
+    try:
+        row = conn.execute(
+            "SELECT answer_json FROM conversation_turn WHERE conversation_id=? AND request_id='req-1'",
+            (cid,),
+        ).fetchone()
+        return _json.loads(row[0])
+    finally:
+        conn.close()
+
+
+def test_execution_state_is_written_back_to_conversation_turn(
+    mini_repo_indexed: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """approve/review/merged 每次迁移都把最新状态写回回合快照，刷新后不再停在 planned。"""
+    _use_fake_driver(monkeypatch, FakeDriver(ok=True))
+    monkeypatch.setattr(settings, "executor_auto_merge", False)
+    pid = mini_repo_indexed["project_id"]
+    row = orchestrator.create_execution(
+        pid,
+        "改 app",
+        {"intent": "x", "files": ["app.py"], "approach": "", "risks": []},
+        conversation_id="conv-exec-sync",
+    )
+    cid = "conv-exec-sync"
+    _seed_turn_with_execution(mini_repo_indexed["data"], pid, row["id"], cid)
+    after = orchestrator.transition(pid, row["id"], "approve")
+    assert after["status"] == "executing"
+    assert _turn_answer(mini_repo_indexed["data"], cid)["execution"]["status"] == "executing"
+
+    _wait_until(lambda: orchestrator.get_execution(pid, row["id"])["status"] == "review")
+    assert _turn_answer(mini_repo_indexed["data"], cid)["execution"]["status"] == "review"
+
+    orchestrator.transition(pid, row["id"], "merge")
+    assert _turn_answer(mini_repo_indexed["data"], cid)["execution"]["status"] == "merged"
+    _wait_until(
+        lambda: "change_card" in (orchestrator.get_execution(pid, row["id"])["result_json"] or ""),
+        timeout=60,
+    )
+
+
+def test_history_includes_execution_facts(
+    mini_repo_indexed: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """模型上下文里的执行回合要带最终状态与改动，而不是只看到'等待批准'。"""
+    from codeinsight.storage.conversations import PersistentConversationStore
+
+    _use_fake_driver(monkeypatch, FakeDriver(ok=True))
+    monkeypatch.setattr(settings, "executor_auto_merge", False)
+    pid = mini_repo_indexed["project_id"]
+    row = orchestrator.create_execution(
+        pid,
+        "改 app",
+        {"intent": "x", "files": ["app.py"], "approach": "", "risks": []},
+        conversation_id="conv-history",
+    )
+    cid = "conv-history"
+    _seed_turn_with_execution(mini_repo_indexed["data"], pid, row["id"], cid)
+    orchestrator.transition(pid, row["id"], "approve")
+    _wait_until(lambda: orchestrator.get_execution(pid, row["id"])["status"] == "review")
+    orchestrator.transition(pid, row["id"], "merge")
+    conn = open_sqlite(db_path(mini_repo_indexed["data"]), row_factory=True)
+    try:
+        history = PersistentConversationStore(conn).history(f"{pid}:{cid}")
+    finally:
+        conn.close()
+    assistant = history[1]["content"]
+    assert "[执行任务事实：" in assistant
+    assert "merged" in assistant and "已合入当前分支" in assistant
+
+
+def test_merge_conflict_lists_dirty_paths(
+    mini_repo_indexed: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """409 文案要指出到底哪些路径脏了，避免黑箱阻塞（请求 0033）。"""
+    _use_fake_driver(monkeypatch, FakeDriver(ok=True))
+    monkeypatch.setattr(settings, "executor_auto_merge", False)
+    pid = mini_repo_indexed["project_id"]
+    row = orchestrator.create_execution(
+        pid, "q", {"intent": "", "files": [], "approach": "", "risks": []}, None
+    )
+    orchestrator.transition(pid, row["id"], "approve")
+    _wait_until(lambda: orchestrator.get_execution(pid, row["id"])["status"] == "review")
+    (mini_repo_indexed["repo"] / "draft.txt").write_text("wip", encoding="utf-8")
+    with pytest.raises(orchestrator.TransitionError) as exc:
+        orchestrator.transition(pid, row["id"], "merge")
+    assert exc.value.status_code == 409
+    assert "draft.txt" in str(exc.value)
+    (mini_repo_indexed["repo"] / "draft.txt").unlink()
+
+
+def test_merge_refreshes_exploration_pointer(
+    mini_repo_indexed: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """合并后的索引推进后，会话探索脉络指针要追平，否则被判 stale 清空。"""
+    import json as _json
+
+    _use_fake_driver(monkeypatch, FakeDriver(ok=True))
+    monkeypatch.setattr(settings, "executor_auto_merge", False)
+    pid = mini_repo_indexed["project_id"]
+    cid = "conv-explore"
+    conn = open_sqlite(db_path(mini_repo_indexed["data"]), row_factory=True)
+    conn.execute(
+        "INSERT OR IGNORE INTO conversation(project_id, id, title, exploration_json) VALUES (?, ?, ?, ?)",
+        (
+            pid,
+            cid,
+            "探索",
+            _json.dumps(
+                {"current_question": "q", "items": [{"text": "t"}], "head_commit": "old", "index_epoch": 1}
+            ),
+        ),
+    )
+    conn.commit()
+    conn.close()
+    row = orchestrator.create_execution(
+        pid,
+        "改 app",
+        {"intent": "x", "files": ["app.py"], "approach": "", "risks": []},
+        conversation_id=cid,
+    )
+    orchestrator.transition(pid, row["id"], "approve")
+    _wait_until(lambda: orchestrator.get_execution(pid, row["id"])["status"] == "review")
+    orchestrator.transition(pid, row["id"], "merge")
+    _wait_until(
+        lambda: orchestrator.get_execution(pid, row["id"])["worktree_path"]
+        and not Path(orchestrator.get_execution(pid, row["id"])["worktree_path"]).exists(),
+        timeout=60,
+    )
+    conn = open_sqlite(db_path(mini_repo_indexed["data"]), row_factory=True)
+    try:
+        state = _json.loads(
+            conn.execute(
+                "SELECT exploration_json FROM conversation WHERE project_id=? AND id=?",
+                (pid, cid),
+            ).fetchone()[0]
+        )
+        head = conn.execute(
+            "SELECT head_commit, index_epoch FROM repo_state WHERE project_id=?", (pid,)
+        ).fetchone()
+    finally:
+        conn.close()
+    assert state["head_commit"] == head[0] and state["index_epoch"] == head[1]
+    assert state["items"] == [{"text": "t"}]

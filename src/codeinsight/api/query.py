@@ -55,9 +55,13 @@ class QueryBody(BaseModel):
     reading_context: dict[str, Any] | None = None
     request_id: str | None = Field(default=None, min_length=1, max_length=128)
     action_origin: dict[str, Any] | None = None
+    web_enabled: bool | None = None
+    """输入区联网开关；缺省按本地联网设置，false 时本次不注册联网工具。"""
+    dev_mode: bool = False
+    """输入区开发模式开关；true 时本轮强制生成待批准的执行任务（执行器不可用时说明限制）。"""
 
 
-def _open_session(project_id: int) -> AgentSession:
+def _open_session(project_id: int, *, web_enabled: bool | None = None) -> AgentSession:
     if not db_path(settings.data_dir).exists():
         raise not_found_project(project_id)
     try:
@@ -65,6 +69,7 @@ def _open_session(project_id: int) -> AgentSession:
             db_path(settings.data_dir),
             project_id,
             provider=_PROVIDER_FACTORY() if _PROVIDER_FACTORY else None,
+            web_enabled=web_enabled,
         )
         session.runtime.store = PersistentConversationStore(session.conn)
         return session
@@ -87,7 +92,7 @@ def _http_status(code: str) -> int:
 def _reserve(body: QueryBody):
     if not body.question.strip():
         raise bad_request("question 不能为空", hint="问点什么，例如「对话流在哪实现」")
-    session = _open_session(body.project_id)
+    session = _open_session(body.project_id, web_enabled=body.web_enabled)
     cid = body.conversation_id or f"conv-{uuid.uuid4().hex}"
     rid = body.request_id or uuid.uuid4().hex
     try:
@@ -187,7 +192,7 @@ async def _run_persisted(session, body, cid, rid, emit=None):
             await emit(event)
 
     try:
-        return await session.runtime.run(
+        answer = await session.runtime.run(
             project_id=session.project_id,
             question=body.question,
             conversation_id=cid,
@@ -196,8 +201,27 @@ async def _run_persisted(session, body, cid, rid, emit=None):
                 if body.reading_context is not None
                 else {}
             ),
+            **({"dev_mode": True} if getattr(body, "dev_mode", False) else {}),
             emit=persist,
         )
+        if answer.error is None:
+            try:
+                from codeinsight.cognitive.knowledge import cognition
+
+                embedder = getattr(getattr(session.runtime, "hub", None), "embedder", None)
+                cognition.record_turn(
+                    session.conn,
+                    project_id=session.project_id,
+                    project_name=session.project_name,
+                    question=body.question,
+                    answer=answer,
+                    embedder=embedder,
+                    conversation_id=cid,
+                    reading_context=body.reading_context,
+                )
+            except Exception:  # noqa: BLE001 —— 认知记录失败不能影响问答返回
+                pass
+        return answer
     finally:
         for task_id in task_ids:
             RUNNING.pop(task_id, None)
@@ -276,9 +300,15 @@ async def query(body: QueryBody) -> dict[str, Any]:
         "knowledge_sources": answer.knowledge_sources,
         "learning_entries": answer.learning_entries,
         "learning_targets": answer.learning_targets,
+        "web_sources": answer.web_sources,
+        "knowledge_links": answer.knowledge_links,
         "reading_status": answer.reading_status,
         "knowledge_error": answer.knowledge_error,
+        "commentary": answer.commentary,
+        "cognition": answer.cognition,
+        "reply_model_id": answer.reply_model_id,
         "exploration": answer.exploration,
+        "execution": answer.execution,
     }
 
 

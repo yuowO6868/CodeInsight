@@ -16,11 +16,15 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any
 
-from codeinsight.llm.provider import StreamChunk, ToolCall, ToolCallResponse
+from codeinsight.llm.provider import DEFAULT_MAX_TOKENS, StreamChunk, ToolCall, ToolCallResponse
 from codeinsight.llm.transport import request_with_retry, stream_with_retry
+
+logger = logging.getLogger(__name__)
 
 
 class LLMNotConfigured(RuntimeError):
@@ -50,12 +54,19 @@ class OpenAICompatProvider:
         model: str,
         timeout_s: float = 120.0,
         extra_headers: Mapping[str, str] | None = None,
+        allow_empty_key: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
         self.timeout_s = timeout_s
         self.extra_headers = dict(extra_headers or {})
+        self.allow_empty_key = allow_empty_key
+        # 部分思考模型（如 DeepSeek thinking）要求把上一轮 assistant 消息里的
+        # reasoning_content 原样回传；遇到这个 400 时自动补齐占位后重试一次。
+        self._reasoning_fallback = False
+        # 上游若明确拒绝过大的 max_tokens，记住它允许的真实上限，避免每次重复报错。
+        self._max_tokens_limit: int | None = None
 
     # ── 元信息 ────────────────────────────────────────────────
 
@@ -66,7 +77,7 @@ class OpenAICompatProvider:
 
     @property
     def enabled(self) -> bool:
-        return bool(self.api_key)
+        return bool(self.api_key) or self.allow_empty_key
 
     # ── 公共接口 ──────────────────────────────────────────────
 
@@ -131,36 +142,106 @@ class OpenAICompatProvider:
         self._require_key()
         pending: dict[int, dict[str, Any]] = {}
         finish_reason: str | None = None
+        reasoning_retry_used = False
+        limit_retry_used = False
+        budget_retry_used = False
+        attempts = 0
 
-        async with stream_with_retry(
-            "POST",
-            f"{self.base_url}/chat/completions",
-            headers=self._headers(),
-            json=payload,
-            timeout=self.timeout_s,
-        ) as response:
-            if response.status_code >= 400:
-                text = (await response.aread()).decode("utf-8", "replace")
-                raise _http_error(response.status_code, text)
-            async for line in response.aiter_lines():
-                if not line or not line.startswith("data:"):
+        while attempts < 4:
+            attempts += 1
+            pending = {}
+            finish_reason = None
+            reasoning_parts: list[str] = []
+            emitted_text = False
+            retry_reasoning = False
+            retry_limit = False
+
+            async with stream_with_retry(
+                "POST",
+                f"{self.base_url}/chat/completions",
+                headers=self._headers(),
+                json=payload,
+                timeout=self.timeout_s,
+            ) as response:
+                if response.status_code >= 400:
+                    text = (await response.aread()).decode("utf-8", "replace")
+                    if not reasoning_retry_used and _needs_reasoning_fallback(
+                        response.status_code, text
+                    ):
+                        reasoning_retry_used = True
+                        self._reasoning_fallback = True
+                        payload = _with_reasoning_placeholders(payload)
+                        retry_reasoning = True
+                    else:
+                        limit = _parse_max_tokens_limit(
+                            response.status_code,
+                            text,
+                            int(payload.get("max_tokens") or 0),
+                        )
+                        if limit and not limit_retry_used:
+                            limit_retry_used = True
+                            self._max_tokens_limit = limit
+                            payload = {**payload, "max_tokens": limit}
+                            logger.warning("上游限制 max_tokens 上限，调整为 %s 后重试", limit)
+                            retry_limit = True
+                        else:
+                            raise _http_error(response.status_code, text)
+                else:
+                    async for line in response.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data = line[len("data:") :].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            event = json.loads(data)
+                        except json.JSONDecodeError:
+                            continue
+                        choice = (event.get("choices") or [{}])[0]
+                        delta = choice.get("delta") or {}
+                        reasoning = delta.get("reasoning_content")
+                        if reasoning is None:
+                            reasoning = delta.get("reasoning")
+                        if isinstance(reasoning, str) and reasoning:
+                            # 思考内容不直接展示；先缓存，确认这一轮没有因长度被截断后再交给运行时回传。
+                            reasoning_parts.append(reasoning)
+                        text = delta.get("content")
+                        if isinstance(text, str) and text:
+                            emitted_text = True
+                            yield StreamChunk(text=text)
+                        for piece in delta.get("tool_calls") or []:
+                            _accumulate_tool_call(pending, piece)
+                        if choice.get("finish_reason"):
+                            finish_reason = str(choice["finish_reason"])
+
+            if retry_reasoning or retry_limit:
+                continue
+
+            # 思考模型把 max_tokens 全用在了 reasoning_content 上会得到
+            # finish_reason=length 且没有任何正文/工具调用；此时用户还什么都没看到，
+            # 自动抬高一次输出预算重试，避免“模型没有返回可显示的最终答案”。
+            if (
+                finish_reason == "length"
+                and not emitted_text
+                and not pending
+                and not budget_retry_used
+            ):
+                current_budget = int(payload.get("max_tokens") or 0)
+                target_budget = DEFAULT_MAX_TOKENS
+                if self._max_tokens_limit is not None:
+                    target_budget = min(target_budget, self._max_tokens_limit)
+                if target_budget > current_budget:
+                    budget_retry_used = True
+                    payload = {**payload, "max_tokens": target_budget}
+                    logger.info(
+                        "模型只输出了思考内容（finish_reason=length），将 max_tokens 提升到 %s 后重试",
+                        target_budget,
+                    )
                     continue
-                data = line[len("data:") :].strip()
-                if data == "[DONE]":
-                    break
-                try:
-                    event = json.loads(data)
-                except json.JSONDecodeError:
-                    continue
-                choice = (event.get("choices") or [{}])[0]
-                delta = choice.get("delta") or {}
-                text = delta.get("content")
-                if isinstance(text, str) and text:
-                    yield StreamChunk(text=text)
-                for piece in delta.get("tool_calls") or []:
-                    _accumulate_tool_call(pending, piece)
-                if choice.get("finish_reason"):
-                    finish_reason = str(choice["finish_reason"])
+
+            if reasoning_parts:
+                yield StreamChunk(reasoning_content="".join(reasoning_parts))
+            break
 
         # 流结束不等于模型完成，缺少结束标记时不能执行可能不完整的工具请求。
         yield StreamChunk(
@@ -171,15 +252,19 @@ class OpenAICompatProvider:
     # ── 内部 ──────────────────────────────────────────────────
 
     def _require_key(self) -> None:
-        if not self.api_key:
-            raise LLMNotConfigured("没有 CI_LLM_API_KEY——先配置模型服务再提问")
+        if not self.api_key and not self.allow_empty_key:
+            raise LLMNotConfigured(
+                "没有配置模型 API Key——点右上角「模型设置」配置，或设置 CI_LLM_API_KEY"
+            )
 
     def _headers(self) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self.api_key}",
+        headers = {
             "Content-Type": "application/json",
             **self.extra_headers,
         }
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
 
     def _payload(
         self,
@@ -198,12 +283,19 @@ class OpenAICompatProvider:
             "temperature": temperature,
         }
         if max_tokens > 0:
-            payload["max_tokens"] = max_tokens
+            budget = max_tokens
+            if self._max_tokens_limit is not None:
+                budget = min(budget, self._max_tokens_limit)
+            payload["max_tokens"] = budget
         if tools:
             payload["tools"] = [_tool_schema(tool) for tool in tools]
             payload["tool_choice"] = tool_choice
         if stream:
             payload["stream"] = True
+        if self._reasoning_fallback:
+            # 首次识别到上游要求回传 reasoning_content 后，后续每次请求都主动补齐，
+            # 因为运行时的合成 tool 消息（如关联材料预读）本身没有思考内容。
+            payload = _with_reasoning_placeholders(payload)
         return payload
 
     async def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -215,6 +307,37 @@ class OpenAICompatProvider:
             json=payload,
             timeout=self.timeout_s,
         )
+        retried_reasoning = False
+        retried_limit = False
+        for _ in range(2):
+            if response.status_code != 400:
+                break
+            if not retried_reasoning and _needs_reasoning_fallback(
+                response.status_code, response.text
+            ):
+                retried_reasoning = True
+                self._reasoning_fallback = True
+                payload = _with_reasoning_placeholders(payload)
+            else:
+                limit = _parse_max_tokens_limit(
+                    response.status_code,
+                    response.text,
+                    int(payload.get("max_tokens") or 0),
+                )
+                if limit and not retried_limit:
+                    retried_limit = True
+                    self._max_tokens_limit = limit
+                    payload = {**payload, "max_tokens": limit}
+                    logger.warning("上游限制 max_tokens 上限，调整为 %s 后重试", limit)
+                else:
+                    break
+            response = await request_with_retry(
+                "POST",
+                f"{self.base_url}/chat/completions",
+                headers=self._headers(),
+                json=payload,
+                timeout=self.timeout_s,
+            )
         if response.status_code >= 400:
             raise _http_error(response.status_code, response.text)
         try:
@@ -254,6 +377,61 @@ def _http_error(status: int, text: str) -> Exception:
     from codeinsight.llm.transport import UpstreamError
 
     return UpstreamError(f"上游返回 {status}：{text[:300]}", status=status)
+
+
+def _needs_reasoning_fallback(status: int, text: str) -> bool:
+    """思考模型要求回传 reasoning_content 时的 400 特征。"""
+    lower = text.lower()
+    return (
+        status == 400
+        and "reasoning_content" in lower
+        and ("passed back" in lower or "thinking mode" in lower)
+    )
+
+
+def _with_reasoning_placeholders(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """给带 tool_calls 的 assistant 消息补齐 reasoning_content（缺省为空串）。"""
+    messages = list(payload.get("messages") or [])
+    changed = False
+    patched: list[Any] = []
+    for message in messages:
+        if (
+            isinstance(message, Mapping)
+            and message.get("role") == "assistant"
+            and message.get("tool_calls")
+            and not isinstance(message.get("reasoning_content"), str)
+        ):
+            patched.append({**message, "reasoning_content": ""})
+            changed = True
+        else:
+            patched.append(message)
+    if not changed:
+        return dict(payload)
+    return {**payload, "messages": patched}
+
+
+def _parse_max_tokens_limit(status: int, text: str, requested: int) -> int | None:
+    """从上游 400 错误里解析 max_tokens 的真实模型上限（仅当明确小于请求值）。"""
+    if status != 400:
+        return None
+    lower = text.lower()
+    if "max_tokens" not in lower and "max_completion_tokens" not in lower:
+        return None
+    patterns = (
+        r"max_tokens\s*:\s*\d+\s*>\s*(\d+)",
+        r"at most\s+(\d+)",
+        r"(?:<=|≤)\s*(\d+)",
+        r"cannot exceed\s+(\d+)",
+        r"maximum[^0-9]{0,60}(\d+)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, lower)
+        if not match:
+            continue
+        value = int(match.group(1))
+        if value >= 128 and (requested <= 0 or value < requested):
+            return value
+    return None
 
 
 def _parse_arguments(raw: Any) -> dict[str, Any]:

@@ -94,3 +94,28 @@ def test_message_bytes_counts_tool_arguments() -> None:
         "tool_calls": [{"function": {"name": "search_code", "arguments": '{"query":"abc"}'}}],
     }
     assert message_bytes(message) >= byte_len('{"query":"abc"}')
+
+
+def test_assemble_reserves_space_for_recent_dialogue_when_tool_results_are_large() -> None:
+    prior = [
+        {"role": "user", "content": "之前讨论的问题"},
+        {"role": "assistant", "content": "之前讨论的回答"},
+    ]
+    current = [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "源码" * 1500},
+    ]
+    goal = {"role": "user", "content": "继续解释"}
+    budget = ContextBudget(max_turn_bytes=2000, max_message_bytes=1000, max_tool_result_bytes=1000)
+    messages, dropped = assemble(prior, current, goal, budget)
+    contents = [str(m.get("content") or "") for m in messages]
+    assert "之前讨论的问题" in contents and "之前讨论的回答" in contents
+    assert "继续解释" in contents
+    assert dropped >= 1
+    assert sum(message_bytes(m) for m in messages) <= budget.max_turn_bytes

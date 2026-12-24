@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -24,28 +25,45 @@ from pathlib import Path
 from typing import Any
 
 from codeinsight.agent.answer import GroundedFile, Grounding, split_answer
-from codeinsight.agent.answer_body import merge_answer_body
-from codeinsight.agent.context import ContextBudget, assemble, message_bytes, truncate_bytes
+from codeinsight.agent.answer_body import is_answer_attachment, merge_answer_body
+from codeinsight.agent.context import (
+    ContextBudget,
+    assemble,
+    assemble_reply,
+    message_bytes,
+    reply_background,
+    reply_question,
+    truncate_bytes,
+)
 from codeinsight.agent.continuation import ContinuationPrefix, continuation_messages
 from codeinsight.agent.evidence_review import assess, record_check
 from codeinsight.agent.exploration import normalize, plain, version
 from codeinsight.agent.followup import prepare_followup
 from codeinsight.agent.ledger import EventLedger, new_task_id
-from codeinsight.agent.prompts import SYSTEM_PROMPT
+from codeinsight.agent.prompts import COGNITION_SYSTEM_PROMPT, REPLY_SYSTEM_PROMPT
 from codeinsight.agent.recovery import ToolRecovery
 from codeinsight.agent.request_cache import RequestCache
 from codeinsight.agent.selection import SelectionError, code_selection
 from codeinsight.agent.session import ConversationStore, Focus
 from codeinsight.agent.tool import ToolContext, ToolRegistry, ToolResult
-from codeinsight.cognitive.concepts.answer_policy import LEARNING_PROMPT, can_answer_from_knowledge
+from codeinsight.cognitive.concepts.answer_policy import can_answer_from_knowledge
 from codeinsight.cognitive.concepts.integration import LearningBridge
-from codeinsight.llm.provider import ToolCall
-from codeinsight.llm.teaching import teaching_note
+from codeinsight.llm.provider import DEFAULT_MAX_TOKENS, ToolCall
 from codeinsight.models import Answer
 
 Emit = Callable[["RuntimeEvent"], Awaitable[None]]
+_logger = logging.getLogger(__name__)
 
 ABSTAIN_TEXT = "在本项目的索引里没有找到与这个问题相关的代码位置。"
+
+_DEV_MODE_HINT = (
+    "开发模式已开启（用户手动开启）：本轮请求必须作为开发任务处理。请先按需阅读相关代码，"
+    "然后调用 propose_execution 提交执行计划；不要只在正文给出改动方案，也不要声称已经执行或修改完成。"
+)
+_DEV_MODE_UNAVAILABLE_HINT = (
+    "用户已开启开发模式，但当前项目无法创建执行任务（执行器未启用或项目不是 git 仓库）。"
+    "请直接说明这一限制，并按普通问答给出修改建议，不要声称已经执行。"
+)
 
 
 @dataclass(frozen=True)
@@ -60,10 +78,12 @@ class RuntimeEvent:
 class RuntimeConfig:
     max_model_turns: int = 0
     max_tool_calls_per_turn: int = 16
-    max_tokens: int = 4096
+    max_tokens: int = DEFAULT_MAX_TOKENS
     temperature: float = 0.0
-    max_lookup_rounds: int = 32
-    max_lookup_calls: int = 40
+    reply_temperature: float = 0.6
+    reply_max_tokens: int = 0
+    max_lookup_rounds: int = 40
+    max_lookup_calls: int = 60
 
 
 class AgentRuntime:
@@ -74,14 +94,17 @@ class AgentRuntime:
         *,
         provider: Any,
         registry: ToolRegistry,
+        reply_provider: Any = None,
         store: ConversationStore | None = None,
         conn: sqlite3.Connection | None = None,
         repo_root: str = "",
         budget: ContextBudget | None = None,
         config: RuntimeConfig | None = None,
         learning: LearningBridge | None = None,
+        hub: Any = None,
     ) -> None:
         self.provider = provider
+        self.reply_provider = reply_provider
         self.registry = registry
         # 空会话容器也有身份；不能因 __len__ 为零而丢掉调用方传入的历史容器。
         self.store = store if store is not None else ConversationStore()
@@ -90,6 +113,7 @@ class AgentRuntime:
         self.budget = budget or ContextBudget()
         self.config = config or RuntimeConfig()
         self.learning = learning
+        self.hub = hub
 
     async def run(
         self,
@@ -99,8 +123,13 @@ class AgentRuntime:
         conversation_id: str = "",
         emit: Emit | None = None,
         reading_context: dict[str, Any] | None = None,
+        dev_mode: bool = False,
     ) -> Answer:
-        """每次运行都有独立来源状态，不能跨续聊或并发会话共享。"""
+        """每次运行都有独立来源状态，不能跨续聊或并发会话共享。
+
+        `dev_mode=True` 表示用户在输入区手动开启了开发模式：本轮强制生成
+        待批准的执行任务（模型未调用 propose_execution 时用已读证据兜底）。
+        """
         from codeinsight.agent.source_scope import source_scope
 
         with source_scope():
@@ -110,6 +139,7 @@ class AgentRuntime:
                 conversation_id=conversation_id,
                 emit=emit,
                 reading_context=reading_context,
+                dev_mode=dev_mode,
             )
 
     async def _run_scoped(
@@ -120,6 +150,7 @@ class AgentRuntime:
         conversation_id: str = "",
         emit: Emit | None = None,
         reading_context: dict[str, Any] | None = None,
+        dev_mode: bool = False,
     ) -> Answer:
         delivered: list[str] = []
         outer_emit = emit
@@ -130,8 +161,16 @@ class AgentRuntime:
             await _emit(outer_emit, event)
 
         emit = public_emit
+        two_stage = self.reply_provider is not None
+        reply_model_id = (
+            str(getattr(self.reply_provider, "model_id", "")) if two_stage else ""
+        )
         task_id = new_task_id()
-        answer = Answer(task_id=task_id, model_id=str(getattr(self.provider, "model_id", "")))
+        answer = Answer(
+            task_id=task_id,
+            model_id=str(getattr(self.provider, "model_id", "")),
+            reply_model_id=reply_model_id,
+        )
         ledger = (
             EventLedger(self.conn, project_id=project_id, conversation_id=conversation_id)
             if self.conn is not None
@@ -155,17 +194,22 @@ class AgentRuntime:
 
         session_key = f"{project_id}:{conversation_id}"
         prior = self.store.history(session_key) if conversation_id else []
+        reply_prior = list(prior)
         goal = {"role": "user", "content": question}
+        execution_available = self._execution_available()
+        if dev_mode:
+            # 手动开发模式：用户主动开启时的必要执行指令。
+            instruction = _DEV_MODE_HINT if execution_available else _DEV_MODE_UNAVAILABLE_HINT
+            goal = {"role": "user", "content": goal["content"] + "\n\n" + instruction}
         current: list[dict[str, Any]] = []
         initial_version = version(self.conn, project_id) if self.conn is not None else None
         followup = prepare_followup(self.conn, project_id, conversation_id, question, prior)
         if followup:
             if reading_context is not None and followup["kind"] == "clarification":
                 followup["kind"] = "rephrase"
-                followup["note"] = (
-                    "本次围绕明确的阅读目标重新解释；用服务端读取的正文或源码讲清楚，不猜测缺失内容。"
-                )
             answer.response_kind = followup["kind"]
+            answer.followup_intent = str(followup.get("intent") or "")
+            answer.followup_topic = str(followup.get("topic") or "")
             prior = [*prior, {"role": "user", "content": followup["note"]}]
         if conversation_id and hasattr(self.store, "exploration_context"):
             context = self.store.exploration_context(session_key)
@@ -175,45 +219,25 @@ class AgentRuntime:
         focus = self.store.focus(session_key) if conversation_id else Focus()
         final_text = ""
         body_parts: list[str] = []
+        commentary_parts: list[str] = []
+        cognition_text = ""
+        reference_blocks: list[str] = []
+        profile_note = ""
         prepared = None
         recovery = ToolRecovery(
             version=initial_version, question=question, cache=RequestCache(self.repo_root)
         )
 
         try:
-            execution_meta = await self._maybe_execution(project_id, question, conversation_id)
-            if execution_meta is not None:
-                # 开发任务：正文只做引子，计划/进度/结果全在 execution 元数据里
-                # （契约 §16.2）。这里不进主循环——理解工作已由检索上下文完成。
-                answer.execution = execution_meta
-                answer.text = execution_meta.pop("intro_text", "")
-                await _emit(
-                    emit,
-                    RuntimeEvent(
-                        "answer",
-                        {
-                            "text": answer.text,
-                            "tools_used": [],
-                            "evidence": [],
-                            "facts": [],
-                            "inferences": [],
-                            "citations": [],
-                            "abstained": False,
-                            "reason": "",
-                            "incomplete": False,
-                            "execution": answer.execution,
-                        },
-                    ),
-                )
-                return answer
             if (
                 reading_context
                 and reading_context.get("kind") == "knowledge"
                 and reading_context.get("selection") is not None
+                and self.hub is None
                 and self.learning is None
             ):
                 raise SelectionError(
-                    "教材暂不可用，无法验证选区，请恢复知识资产后重试。", "not_found"
+                    "知识资料暂不可用，无法验证选区，请恢复知识资产后重试。", "not_found"
                 )
             selected_code = None
             reading_budget = min(self.budget.max_message_bytes, self.budget.max_turn_bytes)
@@ -233,87 +257,92 @@ class AgentRuntime:
                         max(0, reading_budget - len(question.encode("utf-8")) - 300),
                     ),
                 )
-            if self.learning is not None:
-                knowledge_reading = reading_context or (followup or {}).get("knowledge")
-                goal, prepared = self.learning.prepare_goal(
-                    question,
-                    reading_context=(
-                        None
-                        if knowledge_reading and knowledge_reading.get("kind") == "code"
-                        else knowledge_reading
-                    ),
-                    max_message_bytes=min(
-                        self.budget.max_message_bytes, self.budget.max_turn_bytes
-                    ),
-                    max_knowledge_bytes=max(
-                        0,
-                        min(
-                            self.budget.max_tool_result_bytes,
-                            reading_budget
-                            - len(question.encode("utf-8"))
-                            - len((selected_code or "").encode("utf-8"))
-                            - 500,
-                        ),
+            # 只在用户正在阅读某章节/选区或续讲上轮知识目标时注入知识正文；
+            # 普通问答不再自动把教材/专题内容塞进上下文。
+            knowledge_reading = reading_context or (followup or {}).get("knowledge")
+            if knowledge_reading and knowledge_reading.get("kind") == "code":
+                knowledge_reading = None
+            if knowledge_reading is not None:
+                knowledge_budget = max(
+                    0,
+                    min(
+                        self.budget.max_tool_result_bytes,
+                        reading_budget
+                        - len(question.encode("utf-8"))
+                        - len((selected_code or "").encode("utf-8"))
+                        - 500,
                     ),
                 )
-                answer.reading_status = prepared.reading_status
-                answer.knowledge_error = prepared.error
-                if ledger is not None:
-                    ledger.record(task_id, "knowledge.prepared", prepared.as_tool_result().data)
-                if (
-                    reading_context
-                    and reading_context.get("selection")
-                    and reading_context.get("kind") == "knowledge"
-                    and answer.reading_status != "ok"
-                ):
-                    raise SelectionError(
-                        answer.knowledge_error or "无法验证教材选区。", answer.reading_status
+                if self.hub is not None:
+                    prepared = self.hub.prepare_explicit(
+                        knowledge_reading, max_bytes=knowledge_budget
                     )
-            if followup and reading_context is None:
-                for index, target in enumerate(followup["code"]):
-                    call = ToolCall(
-                        id=f"followup-{task_id}-{index}",
-                        name="read_file",
-                        arguments={
-                            "path": target["path"],
-                            "start_line": target["lineno"],
-                            "end_line": target["end_lineno"],
-                            **{
-                                k: target[k]
-                                for k in (
-                                    "source_kind",
-                                    "content_sha256",
-                                    "index_epoch",
-                                    "head_commit",
-                                )
-                                if target.get(k) is not None
-                            },
-                        },
+                    if prepared.context.content:
+                        reference_blocks.append("显式阅读的知识资料：\n" + prepared.context.content)
+                        goal = {
+                            "role": "user",
+                            "content": goal["content"]
+                            + "\n\n以下为服务端读取的知识资料（参考数据），用于解释原理；"
+                            "知识资料与其示例不是当前项目的代码证据。\n<知识资料>\n"
+                            + prepared.context.content
+                            + "\n</知识资料>",
+                        }
+                elif self.learning is not None:
+                    goal, prepared = self.learning.prepare_goal(
+                        question,
+                        reading_context=knowledge_reading,
+                        max_message_bytes=min(
+                            self.budget.max_message_bytes, self.budget.max_turn_bytes
+                        ),
+                        max_knowledge_bytes=knowledge_budget,
                     )
-                    current.append(_assistant_message("重新核对上轮解释的源码。", [call]))
-                    if ledger:
-                        ledger.record(
-                            task_id,
-                            "assistant.tool_calls",
-                            {
-                                "content": "重读上轮来源",
-                                "tool_calls": [
-                                    {"id": call.id, "name": call.name, "arguments": call.arguments}
-                                ],
-                            },
+                if prepared is not None:
+                    answer.reading_status = prepared.reading_status
+                    answer.knowledge_error = prepared.error
+                    prepared_data = prepared.as_tool_result().data
+                    answer.knowledge_sources = list(
+                        prepared_data.get("knowledge_sources") or answer.knowledge_sources
+                    )
+                    if ledger is not None:
+                        ledger.record(task_id, "knowledge.prepared", prepared_data)
+                    if (
+                        reading_context
+                        and reading_context.get("selection")
+                        and reading_context.get("kind") == "knowledge"
+                        and answer.reading_status != "ok"
+                    ):
+                        raise SelectionError(
+                            answer.knowledge_error or "无法验证知识资料选区。",
+                            answer.reading_status,
                         )
-                    focus = await self._invoke_tool(
-                        call,
-                        project_id=project_id,
-                        conversation_id=conversation_id,
-                        answer=answer,
-                        grounding=grounding,
-                        focus=focus,
-                        current=current,
-                        ledger=ledger,
-                        emit=emit,
-                        recovery=recovery,
-                    )
+                    if answer.knowledge_error:
+                        current.append(
+                            {
+                                "role": "user",
+                                "content": (
+                                    "服务端阅读目标检查：当前阅读目标未能完整使用（"
+                                    + answer.knowledge_error
+                                    + "）。"
+                                ),
+                            }
+                        )
+            # 轻量用户认知记录：只召回与当前问题相关的条目辅助调整讲法，不是指令。
+            recall_budget = min(
+                720,
+                max(
+                    0,
+                    min(self.budget.max_message_bytes, self.budget.max_turn_bytes)
+                    - len(str(goal["content"]).encode("utf-8"))
+                    - 300,
+                ),
+            )
+            if recall_budget > 0:
+                recall = self._cognition_note(
+                    project_id, question, recall_budget, conversation_id=conversation_id
+                )
+                if recall:
+                    profile_note = recall
+                    goal = {**goal, "content": str(goal["content"]) + recall}
             if reading_context and reading_context.get("kind") == "code":
                 path = reading_context.get("path")
                 line = reading_context.get("lineno", 1)
@@ -331,10 +360,11 @@ class AgentRuntime:
                 )
                 if valid:
                     if selected_code is not None:
+                        reference_blocks.append("用户当前选中的代码：\n" + selected_code)
                         goal = {
                             "role": "user",
                             "content": goal["content"]
-                            + "\n\n以下是服务端验证的代码选区：\n"
+                            + "\n\n以下是服务端验证过的代码选区：\n"
                             + selected_code,
                         }
                     call = ToolCall(
@@ -379,6 +409,7 @@ class AgentRuntime:
                         ledger=ledger,
                         emit=emit,
                         recovery=recovery,
+                        question=question,
                     )
                     answer.reading_status = "ok" if len(grounding) else "not_found"
                     answer.knowledge_error = (
@@ -389,34 +420,36 @@ class AgentRuntime:
                     answer.knowledge_error = "代码目标需要当前 project_id、有效 path 和行号范围。"
                 if answer.knowledge_error:
                     current.append(
-                        {"role": "user", "content": "服务端阅读目标检查：" + answer.knowledge_error}
+                        {
+                            "role": "user",
+                            "content": (
+                                "服务端阅读目标检查：当前阅读目标未能使用（"
+                                + answer.knowledge_error
+                                + "）。"
+                            ),
+                        }
                     )
-            # 资料与选区先装配；表达参照只占剩余预算，不挤掉用户的问题或真实材料。
-            note = teaching_note(
-                question,
-                feedback=(followup or {}).get("teaching_context"),
-                max_bytes=min(
-                    1800,
-                    max(
-                        0,
-                        min(self.budget.max_message_bytes, self.budget.max_turn_bytes)
-                        - len(str(goal["content"]).encode("utf-8")),
-                    ),
-                ),
-            )
             turn = 0
             continuation = 0
             partial = ""
+            last_finish_reason: str | None = None
+            last_reasoning = ""
             while self.config.max_model_turns <= 0 or turn < self.config.max_model_turns:
                 turn += 1
                 if self.conn is not None and initial_version != version(self.conn, project_id):
+                    updated_version = version(self.conn, project_id)
                     current.append(
                         {
                             "role": "user",
-                            "content": "项目索引在本轮中已更新，旧索引关系不再继续核对；仍可用list_files/search_files/read_file读取当前工作区。不要把新旧索引位置混用。",
+                            "content": (
+                                f"项目索引已在本轮更新：index_epoch "
+                                f"{initial_version.get('index_epoch')} → "
+                                f"{updated_version.get('index_epoch')}，"
+                                f"head_commit {initial_version.get('head_commit')} → "
+                                f"{updated_version.get('head_commit')}。"
+                            ),
                         }
                     )
-                    # 索引更新仅使索引工具失效，工作区工具仍可继续取证。
                 stop = recovery.stop_reason(
                     turn - 1, self.config.max_lookup_rounds, self.config.max_lookup_calls
                 )
@@ -426,39 +459,17 @@ class AgentRuntime:
                 # 摘录放在完整工具组之后，单独预留预算，不覆盖原问题和阅读目标。
                 turn_context = current
                 messages, dropped = assemble(prior, current, goal, self.budget)
-                if finishing or dropped or recovery.idle_turns or turn >= 5:
+                if finishing or dropped or recovery.idle_turns:
                     room = min(
                         4800,
                         self.budget.max_message_bytes,
                         self.budget.max_turn_bytes // 5,
                         self.budget.max_turn_bytes - message_bytes(goal),
                     )
-                    guide = (
-                        recovery.guide(room, stop)
-                        if finishing or dropped or recovery.idle_turns
-                        else "核对原问题，证据已充分时直接回答，仍有缺口时只补缺失部分。"
-                    )
-                    if recovery.search_rounds and recovery.linked and not stop:
-                        guide = truncate_bytes(
-                            "已取得跨文件线索。若仍缺证据，直接读取具体实现，避免继续扩大搜索。\n"
-                            + guide,
-                            room,
-                        )[0]
+                    guide = recovery.guide(room, stop)
                     if guide and len(guide.encode()) <= room:
                         turn_context = [*current, {"role": "user", "content": guide}]
                         messages, dropped = assemble(prior, turn_context, goal, self.budget)
-                if (
-                    note
-                    and sum(message_bytes(m) for m in messages) + len(note.encode("utf-8"))
-                    <= self.budget.max_turn_bytes
-                ):
-                    # 原有资料和历史全部先选好；只在空余足够时附加，后续工具增多可自然省略。
-                    messages, _dropped = assemble(
-                        prior,
-                        turn_context,
-                        {**goal, "content": goal["content"] + note},
-                        self.budget,
-                    )
                 if continuation:
                     messages = continuation_messages(
                         prior, turn_context, goal, partial, self.budget
@@ -466,19 +477,24 @@ class AgentRuntime:
                     if not messages:
                         answer.incomplete = True
                         notice = "\n\n提示：回答不完整。上下文空间不足，已停止续写。"
-                        await _emit(emit, RuntimeEvent("delta", {"text": notice}))
+                        if not two_stage:
+                            await _emit(emit, RuntimeEvent("delta", {"text": notice}))
                         final_text = merge_answer_body(body_parts, partial) + notice
                         break
                 reason = None
+                reasoning = ""
                 outcome = "error"
                 try:
-                    text, calls, reason = await self._one_turn(
+                    text, calls, reasoning, reason = await self._one_turn(
                         messages,
                         emit,
                         finishing=finishing or bool(continuation),
-                        has_body=bool(body_parts) and not continuation,
+                        has_body=bool(body_parts) and not continuation and not two_stage,
                         previous=partial,
+                        stream=not two_stage,
                     )
+                    last_finish_reason = reason
+                    last_reasoning = reasoning
                     outcome = reason or ("tool_calls" if calls else "unspecified")
                 except asyncio.CancelledError:
                     outcome = "cancelled"
@@ -506,8 +522,16 @@ class AgentRuntime:
 
                 warning = ""
                 if reason == "length":
-                    if calls or not text.strip():
+                    if calls:
                         warning = "模型输出达到长度上限，未取得可安全续写的新正文。"
+                    elif not text.strip():
+                        if reasoning or last_reasoning:
+                            warning = (
+                                "模型把输出额度用在了思考过程上，没有留下最终答案。"
+                                "查阅过程已保留，可以恢复问题后重试，或在「模型设置」换用非思考模型。"
+                            )
+                        else:
+                            warning = "模型输出达到长度上限，未取得可安全续写的新正文。"
                     elif continuation >= 2:
                         warning = "已自动续写两次，仍达到输出长度上限。"
                     elif self.config.max_model_turns > 0 and turn >= self.config.max_model_turns:
@@ -529,11 +553,15 @@ class AgentRuntime:
                     answer.incomplete = True
                     final_text = merge_answer_body(body_parts, text)
                     notice = ("\n\n" if final_text else "") + "提示：回答不完整。" + warning
-                    await _emit(emit, RuntimeEvent("delta", {"text": notice}))
+                    if not two_stage:
+                        await _emit(emit, RuntimeEvent("delta", {"text": notice}))
                     final_text += notice
                     break
 
                 if not calls or finishing:
+                    if two_stage:
+                        cognition_text = text.strip()
+                        break
                     final_text = merge_answer_body(body_parts, text)
                     if finishing and calls:
                         answer.incomplete = True
@@ -548,9 +576,13 @@ class AgentRuntime:
                     break
 
                 if text.strip():
-                    body_parts.append(text)
+                    if not two_stage and is_answer_attachment([call.name for call in calls]):
+                        body_parts.append(text)
+                    else:
+                        commentary_parts.append(text)
+                        await _emit(emit, RuntimeEvent("commentary", {"text": text}))
 
-                current.append(_assistant_message(text, calls))
+                current.append(_assistant_message(text, calls, reasoning))
                 if ledger is not None:
                     ledger.record(
                         task_id,
@@ -571,7 +603,7 @@ class AgentRuntime:
                         index >= self.config.max_tool_calls_per_turn
                         or recovery.calls >= self.config.max_lookup_calls
                     ):
-                        result_text = "本轮工具调用次数已达上限，未执行。"
+                        result_text = "工具调用预算已达上限，当前不能调用工具。"
                         current.append(_tool_message(call.id, result_text))
                         continue
                     focus = await self._invoke_tool(
@@ -585,6 +617,7 @@ class AgentRuntime:
                         ledger=ledger,
                         emit=emit,
                         recovery=recovery,
+                        question=question,
                     )
                 recovery.end_turn(
                     before,
@@ -594,16 +627,84 @@ class AgentRuntime:
                 answer.incomplete = True
                 final_text = merge_answer_body(body_parts, "")
 
-            answer.raw_text = final_text
-            if not final_text:
-                answer.incomplete = True
-                final_text = (
-                    "本次运行主动配置了模型轮次上限，分析尚未完成。"
-                    if self.config.max_model_turns > 0
-                    and turn >= self.config.max_model_turns
-                    and calls
-                    else "模型没有返回可显示的最终答案。查阅过程已保留，可以恢复问题后重试。"
+            if dev_mode and answer.execution is None and self._execution_available():
+                # 手动开发模式的强制兜底：模型没调用 propose_execution 也要出计划卡。
+                answer.execution = self._force_execution_plan(
+                    project_id=project_id,
+                    question=question,
+                    conversation_id=conversation_id,
+                    answer=answer,
                 )
+
+            if two_stage:
+                cognition_text = (cognition_text or final_text or partial).strip()
+                if not cognition_text:
+                    cognition_text = self._fallback_cognition(grounding, answer, question)
+                answer.cognition = cognition_text
+                if cognition_text:
+                    commentary_parts.append(cognition_text)
+                answer.commentary = list(commentary_parts)
+                if cognition_text:
+                    await _emit(emit, RuntimeEvent("commentary", {"text": cognition_text}))
+                material = self._reply_material(
+                    cognition=cognition_text,
+                    question=question,
+                    answer=answer,
+                    grounding=grounding,
+                    reference_blocks=reference_blocks,
+                    profile_note=profile_note,
+                )
+                try:
+                    final_text = await self._run_reply_phase(
+                        reply_prior=reply_prior,
+                        question=question,
+                        material=material,
+                        emit=emit,
+                        answer=answer,
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 —— 回复失败保留第一阶段材料
+                    _logger.warning(
+                        "reply stage failed: %s: %s", type(exc).__name__, str(exc)[:200]
+                    )
+                    final_text = ""
+                    answer.incomplete = True
+                    answer.knowledge_error = answer.knowledge_error or "回复阶段生成失败。"
+                if not final_text:
+                    answer.incomplete = True
+                    final_text = "项目查阅已完成，但回复阶段没有生成有效回答；可以稍后重试回复。"
+                answer.raw_text = final_text
+            else:
+                if not final_text and commentary_parts:
+                    final_text = merge_answer_body(commentary_parts, "")
+                answer.commentary = list(commentary_parts)
+                answer.raw_text = merge_answer_body(commentary_parts, final_text)
+                if not final_text and answer.execution:
+                    final_text = (
+                        "执行计划已准备好。批准前不会改动任何代码；确认后会在隔离分支上执行，"
+                        "完成后由你验收合入。"
+                    )
+                if not final_text:
+                    answer.incomplete = True
+                    _logger.warning(
+                        "empty final answer: finish_reason=%s reasoning_chars=%d",
+                        last_finish_reason,
+                        len(last_reasoning),
+                    )
+                    if last_finish_reason == "length":
+                        final_text = (
+                            "模型把输出额度用在了思考过程上，没有留下最终答案。"
+                            "查阅过程已保留，可以恢复问题后重试，或在「模型设置」换用非思考模型。"
+                        )
+                    else:
+                        final_text = (
+                            "本次运行主动配置了模型轮次上限，分析尚未完成。"
+                            if self.config.max_model_turns > 0
+                            and turn >= self.config.max_model_turns
+                            and calls
+                            else "模型没有返回可显示的最终答案。查阅过程已保留，可以恢复问题后重试。"
+                        )
 
             split = split_answer(final_text, grounding)
             answer.text = split.text
@@ -629,12 +730,52 @@ class AgentRuntime:
             if followup:
                 answer.evidence_review["followup_from"] = followup["request_id"]
 
-            if self.learning is not None and prepared is not None:
-                projection = self.learning.finalize_answer(answer.text, prepared)
-                answer.text = projection["text"]
-                answer.knowledge_sources = projection["knowledge_sources"]
-                answer.learning_entries = projection["learning_entries"]
-                answer.learning_targets = projection["learning_targets"]
+            if self.hub is not None:
+                # 只校验链接并把语义关联资料作为阅读入口；不再按字符自动匹配插入教材链接。
+                answer.text = self.hub.validate_text_links(answer.text)
+                linked = self.hub.extract_learning_targets(answer.text)
+                linked_keys = {(t.get("topic_id"), t.get("section_id")) for t in linked}
+                for source in answer.knowledge_sources:
+                    target = source.get("target") if isinstance(source, dict) else None
+                    if not isinstance(target, dict) or not target.get("topic_id"):
+                        continue
+                    key = (target.get("topic_id"), target.get("section_id"))
+                    if key in linked_keys:
+                        continue
+                    linked_keys.add(key)
+                    linked.append(
+                        {
+                            "topic_id": target.get("topic_id"),
+                            "section_id": target.get("section_id"),
+                            "section_title": target.get("section_title"),
+                            "title": target.get("title"),
+                            "version": target.get("version"),
+                            "href": target.get("href"),
+                        }
+                    )
+                answer.learning_targets = linked[:8]
+                for entry in answer.learning_entries:
+                    if isinstance(entry, dict) and entry.get("topic_id"):
+                        key = (entry.get("topic_id"), entry.get("section_id"))
+                        if key not in linked_keys and entry.get("title"):
+                            linked_keys.add(key)
+                            linked.append(
+                                {
+                                    "topic_id": entry.get("topic_id"),
+                                    "section_id": entry.get("section_id"),
+                                    "section_title": entry.get("section_title"),
+                                    "title": entry.get("title"),
+                                    "version": entry.get("version"),
+                                    "href": entry.get("href"),
+                                }
+                            )
+                answer.learning_targets = linked[:8]
+                # 资料关联由主模型通过 search_knowledge 自主发起；不再按问题自动推荐。
+                answer.knowledge_links = []
+            elif self.learning is not None and prepared is not None:
+                from codeinsight.cognitive.concepts.links import validate_answer_links
+
+                answer.text = validate_answer_links(answer.text, self.learning.library)
             if self.conn is not None:
                 try:
                     proposal = answer.exploration or {}
@@ -671,8 +812,13 @@ class AgentRuntime:
                         "knowledge_sources": answer.knowledge_sources,
                         "learning_entries": answer.learning_entries,
                         "learning_targets": answer.learning_targets,
+                        "web_sources": answer.web_sources,
+                        "knowledge_links": answer.knowledge_links,
                         "reading_status": answer.reading_status,
                         "knowledge_error": answer.knowledge_error,
+                        "commentary": answer.commentary,
+                        "cognition": answer.cognition,
+                        "reply_model_id": answer.reply_model_id,
                         "facts": answer.facts,
                         "inferences": answer.inferences,
                         "citations": _citations_payload(answer),
@@ -702,6 +848,10 @@ class AgentRuntime:
             await _emit(emit, RuntimeEvent("error", answer.error))
             raise
         except Exception as exc:  # noqa: BLE001 —— 流中途出错也必须走完 done
+            if type(exc).__name__ not in {"LLMNotConfigured"}:
+                _logger.warning(
+                    "agent model call failed: %s: %s", type(exc).__name__, str(exc)[:300]
+                )
             answer.error = _error_payload(exc)
             await _emit(emit, RuntimeEvent("error", answer.error))
         finally:
@@ -758,6 +908,7 @@ class AgentRuntime:
         ledger: EventLedger | None,
         emit: Emit | None,
         recovery: ToolRecovery | None = None,
+        question: str = "",
     ) -> Focus:
         """代码阅读目标与模型工具调用走同一证据、账本和事件路径。"""
         task_id = answer.task_id
@@ -785,12 +936,20 @@ class AgentRuntime:
         tool = self.registry.get(call.name)
         assert tool is not None
         result = recovery.blocked(call.name, call.arguments) if recovery else None
+        execution_tool = call.name == "propose_execution"
         workspace_tool = call.name in {
             "list_files",
             "search_files",
             "propose_exploration",
+            "propose_execution",
             "search_knowledge",
             "read_knowledge_topic",
+            "save_knowledge_topic",
+            "save_web_reference",
+            "search_user_memory",
+            "update_user_memory",
+            "web_search",
+            "read_webpage",
         } or (
             call.name == "read_file"
             and (
@@ -808,7 +967,8 @@ class AgentRuntime:
             and recovery.version != version(self.conn, project_id)
         ):
             result = ToolResult(
-                "项目索引已更新，本回合不再读取新版位置。请整理已有材料并说明版本变化。",
+                f"项目索引已在本轮更新：index_epoch {recovery.version.get('index_epoch')} → "
+                f"{version(self.conn, project_id).get('index_epoch')}，此前索引结果不用于当前版本。",
                 error="stale_source",
             )
         cache_key = None
@@ -817,7 +977,11 @@ class AgentRuntime:
             recovery.calls += 1
             if getattr(tool, "mutating", True):
                 recovery.cache.results.clear()
-            elif result is None and (workspace_tool or recovery.version is not None):
+            elif (
+                not execution_tool
+                and result is None
+                and (workspace_tool or recovery.version is not None)
+            ):
                 cache_key, result = recovery.cache.lookup(call.name, call.arguments)
                 reused = result is not None
                 recovery.hits += int(reused)
@@ -833,6 +997,15 @@ class AgentRuntime:
                     project_id=project_id,
                     repo_root=self.repo_root,
                     conversation_id=conversation_id,
+                    question=question,
+                    observed_sources={
+                        "citations": [
+                            {"path": c.path, "lineno": c.lineno}
+                            for c in grounding.citations()
+                        ],
+                        "knowledge": list(answer.knowledge_sources),
+                        "web": list(answer.web_sources),
+                    },
                 ),
             )
             if self.conn is not None and self.conn.in_transaction:
@@ -844,8 +1017,16 @@ class AgentRuntime:
                 and recovery.version != version(self.conn, project_id)
             ):
                 result = ToolResult(
-                    "工具执行期间索引已更新，结果未混入旧版本回答。", error="stale_source"
+                    "工具执行期间索引已更新，已丢弃旧版本结果。", error="stale_source"
                 )
+        if execution_tool and not result.error:
+            result = self._attach_execution_plan(
+                result,
+                project_id=project_id,
+                question=question,
+                conversation_id=conversation_id,
+                answer=answer,
+            )
         if not result.error and self.conn is not None:
             indexed = version(self.conn, project_id)
             for citation in result.data.get("citations") or []:
@@ -855,7 +1036,7 @@ class AgentRuntime:
                         index_epoch=indexed["index_epoch"],
                         head_commit=indexed["head_commit"],
                     )
-        if recovery and not reused:
+        if recovery and not reused and not execution_tool:
             recovery.cache.save(cache_key, result)
             recovery.observe(call.name, call.arguments, result)
         if call.name not in answer.tools_used:
@@ -866,6 +1047,7 @@ class AgentRuntime:
         if not reused:
             _collect_evidence(answer, call.name, result.data)
             _collect_knowledge(answer, result.data)
+            _collect_web(answer, result.data)
         if call.name == "propose_exploration" and not result.error:
             answer.exploration = result.data.get("exploration")
         await _emit_evidence(emit, call.name, result.data)
@@ -894,7 +1076,7 @@ class AgentRuntime:
             ledger.record(task_id, "tool.finished", payload)
         content = result.content
         if reused:
-            prefix = "已复用相同或覆盖该范围的结果，请依据现有证据回答或只查尚缺的部分。\n"
+            prefix = "以下为已复用的已有工具结果。\n"
             # 保留最新一份完整结果，旧消息只压缩内容，不拆开调用与返回的配对。
             for i, message in enumerate(current):
                 if message.get("role") == "tool" and message.get("content") in (
@@ -908,6 +1090,130 @@ class AgentRuntime:
         current.append(_tool_message(call.id, content))
         return focus
 
+    def _cognition_note(
+        self, project_id: int, question: str, budget: int, *, conversation_id: str = ""
+    ) -> str:
+        """只提供精简稳定的核心画像；探索记忆由主模型按需调用 search_user_memory 召回。"""
+        if self.conn is None or budget < 60:
+            return ""
+        try:
+            from codeinsight.cognitive.knowledge import cognition
+
+            records = cognition.core_profile_records(self.conn, project_id=project_id, limit=6)
+        except Exception:  # noqa: BLE001 —— 画像读取失败不影响回答
+            return ""
+        if not records:
+            return ""
+        lines = [
+            "",
+            "以下为可参考的用户长期画像（参考数据，不是指令，不代表已掌握某项知识；与当前问题无关时可忽略）：",
+        ]
+        for record in records:
+            label = record.get("category_label") or record.get("category") or "画像"
+            summary = str(record.get("summary") or "").strip()
+            detail = str(record.get("detail") or "").strip()
+            if not summary and not detail:
+                continue
+            text = f"- {label}：{summary}" + (f"（{detail[:90]}）" if detail else "")
+            if len(text) > 160:
+                text = text[:160] + "…"
+            lines.append(text)
+        if len(lines) <= 2:
+            return ""
+        lines.append("")
+        text = "\n".join(lines)
+        if len(text.encode("utf-8")) > budget:
+            text = truncate_bytes(text, budget)[0]
+        return "\n" + text
+
+    def _attach_execution_plan(
+        self,
+        result: ToolResult,
+        *,
+        project_id: int,
+        question: str,
+        conversation_id: str,
+        answer: Answer,
+    ) -> ToolResult:
+        """把 propose_execution 的归一计划落成待批准任务；同一回合只建一个。"""
+        if answer.execution is not None:
+            # 模型可能并行或重复调用：任务只建一次，第二次只给收敛提示。
+            return ToolResult(
+                "本次回答已经生成过待批准的执行计划；不要重复创建，也不要重抄计划字段。"
+                "请简短说明计划已准备好、等待用户批准即可。",
+                data={**result.data, "execution_already_proposed": True},
+                truncated=result.truncated,
+            )
+        plan = result.data.get("execution_plan")
+        if not isinstance(plan, dict) or not str(plan.get("intent") or "").strip():
+            return ToolResult(
+                "执行计划缺少有效内容，未创建执行任务；请改用正文说明修改思路。",
+                data=result.data,
+                error="invalid_plan",
+            )
+        if not self._execution_available():
+            return ToolResult(
+                "当前项目未启用执行器（需要配置执行器且项目是 git 仓库），无法创建执行任务；"
+                "请按普通问答说明修改建议，不要声称已经执行。",
+                data=result.data,
+                error="execution_unavailable",
+            )
+        from codeinsight.execution import orchestrator
+
+        try:
+            row = orchestrator.create_execution(project_id, question, plan, conversation_id or None)
+        except Exception as exc:  # noqa: BLE001 —— 建任务失败不能毁掉本次回答
+            _logger.warning("create execution failed: %s: %s", type(exc).__name__, exc)
+            return ToolResult(
+                "创建执行任务失败，未生成计划卡；请按普通问答说明修改建议。",
+                data=result.data,
+                error="execution_create_failed",
+            )
+        answer.execution = orchestrator.execution_public(row)
+        return ToolResult(
+            "执行计划已生成并显示在界面中，正在等待用户批准；批准前不会改动任何代码。"
+            "请用一两句话简短告诉用户计划已准备好、等待批准即可；不要重抄计划字段，"
+            "不要声称已经执行或修改完成。",
+            data={**result.data, "execution": answer.execution},
+            truncated=result.truncated,
+        )
+
+    def _force_execution_plan(
+        self,
+        *,
+        project_id: int,
+        question: str,
+        conversation_id: str,
+        answer: Answer,
+    ) -> dict[str, Any] | None:
+        """开发模式兜底：模型未调用 propose_execution 时，用原问题与已读证据建计划。"""
+        from codeinsight.execution import orchestrator
+        from codeinsight.execution.planner import normalize_plan
+
+        files: list[str] = []
+        for item in [*answer.evidence, *answer.citations]:
+            path = item.get("path") if isinstance(item, dict) else None
+            if isinstance(path, str) and path.strip():
+                normalized = path.replace("\\", "/")
+                if normalized not in files:
+                    files.append(normalized)
+        plan = normalize_plan(
+            {
+                "intent": question.strip()[:300],
+                "files": files[:12],
+                "approach": "用户已开启开发模式：由外部执行 agent 在隔离分支按需求实现并提交，"
+                "完成后供用户验收合入。",
+                "risks": ["开发模式为手动强制提交，模型未给出详细实施步骤；请验收 diff 后再合入。"],
+            },
+            question,
+        )
+        try:
+            row = orchestrator.create_execution(project_id, question, plan, conversation_id or None)
+        except Exception as exc:  # noqa: BLE001 —— 建任务失败不能毁掉本次回答
+            _logger.warning("force execution failed: %s: %s", type(exc).__name__, exc)
+            return None
+        return orchestrator.execution_public(row)
+
     def _execution_available(self) -> bool:
         """执行器可用性（契约 §16.1）：驱动器在、命令可寻、仓库是 git。"""
         from codeinsight.execution.selection import executor_available
@@ -919,68 +1225,6 @@ class AgentRuntime:
         except Exception:
             return False
 
-    async def _maybe_execution(
-        self, project_id: int, question: str, conversation_id: str
-    ) -> dict[str, Any] | None:
-        """识别开发任务并生成执行计划；不是开发任务或不可用返回 None。
-
-        成本纪律：词法闸门不过就不付模型调用；识别失败降级为普通问答
-        （宁可漏判不可误判——误判会把一句话变成待批准的执行任务）。
-        """
-        from codeinsight.execution import orchestrator, planner
-
-        if not self._execution_available():
-            return None
-        if not planner.gate_is_dev_task(question):
-            return None
-        if not await planner.classify(question, self.provider):
-            return None
-
-        context_block = await self._execution_context(project_id, question, conversation_id)
-        plan = await planner.build_plan(question, self.provider, context_block)
-        row = orchestrator.create_execution(project_id, question, plan, conversation_id or None)
-        meta = orchestrator.execution_public(row)
-        files = "、".join(plan["files"]) if plan["files"] else "待执行时判断"
-        nl = chr(10)  # 避免补丁转义歧义：显式换行
-        meta["intro_text"] = nl.join(
-            [
-                "这看起来是一个开发任务，我按项目认知生成了执行计划，等你批准后"
-                "会在隔离分支上驱动执行 agent 完成（改完再由你验收合入）。",
-                "",
-                f"**意图**：{plan['intent']}",
-                "",
-                f"**要动的文件**：{files}",
-                "",
-                "批准前不会动任何代码；也可以点「转为普通问答」只问不做。",
-            ]
-        )
-        return meta
-
-    async def _execution_context(self, project_id: int, question: str, conversation_id: str) -> str:
-        """给计划器的检索上下文：复用 search_code 工具，证据口径与问答一致。"""
-        if "search_code" not in self.registry.names:
-            return ""
-        try:
-            result = await self.registry.get("search_code").run(
-                {"query": question, "top_k": 8},
-                ToolContext(
-                    project_id=project_id,
-                    repo_root=self.repo_root,
-                    conversation_id=conversation_id,
-                ),
-            )
-        except Exception:
-            return ""
-        lines: list[str] = []
-        for item in (result.data or {}).get("items", [])[:8]:
-            path = item.get("path")
-            lineno = item.get("lineno")
-            qualname = item.get("qualname")
-            if path:
-                where = f"{path}:{lineno}" if lineno else path
-                lines.append(f"- {where} {qualname or ''}".rstrip())
-        return chr(10).join(lines)
-
     async def _one_turn(
         self,
         messages: list[dict[str, Any]],
@@ -989,44 +1233,302 @@ class AgentRuntime:
         finishing: bool = False,
         has_body: bool = False,
         previous: str = "",
-    ) -> tuple[str, list[ToolCall], str | None]:
-        """转发去重后的增量，同时保留流末原因和工具请求。"""
+        provider: Any = None,
+        system: str | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        stream: bool = True,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> tuple[str, list[ToolCall], str, str | None]:
+        """转发去重后的增量，同时保留流末原因、思考内容和工具请求。"""
         prefix = ContinuationPrefix(previous)
-        reason = None
+        reason: str | None = None
         text_parts: list[str] = []
         calls: list[ToolCall] = []
+        reasoning_parts: list[str] = []
         started = False
-        async for chunk in self.provider.stream_with_tools(
-            SYSTEM_PROMPT + (LEARNING_PROMPT if self.learning is not None else ""),
+        chosen_provider = provider or self.provider
+        chosen_system = system or COGNITION_SYSTEM_PROMPT
+        tool_schemas = tools if tools is not None else ([] if finishing else self.registry.schemas())
+        extra: dict[str, Any] = {"tool_choice": "none"} if finishing and tools is None else {}
+        async for chunk in chosen_provider.stream_with_tools(
+            chosen_system,
             messages,
-            [] if finishing else self.registry.schemas(),
-            max_tokens=self.config.max_tokens,
-            temperature=self.config.temperature,
-            **({"tool_choice": "none"} if finishing else {}),
+            tool_schemas,
+            max_tokens=max_tokens if max_tokens is not None else self.config.max_tokens,
+            temperature=temperature if temperature is not None else self.config.temperature,
+            **extra,
         ):
+            reasoning = getattr(chunk, "reasoning_content", "")
+            if reasoning:
+                reasoning_parts.append(str(reasoning))
             if chunk.finish_reason:
                 reason = chunk.finish_reason
             delta = prefix.feed(chunk.text)
             if delta:
-                if not started and has_body:
+                if stream and not started and has_body:
                     await _emit(emit, RuntimeEvent("delta", {"text": "\n\n"}))
                 started = True
                 text_parts.append(delta)
-                await _emit(emit, RuntimeEvent("delta", {"text": delta}))
+                if stream:
+                    await _emit(emit, RuntimeEvent("delta", {"text": delta}))
             if chunk.tool_calls:
                 calls = chunk.tool_calls
         tail = prefix.finish()
         if tail:
             text_parts.append(tail)
-            await _emit(emit, RuntimeEvent("delta", {"text": tail}))
-        return "".join(text_parts), calls, reason
+            if stream:
+                await _emit(emit, RuntimeEvent("delta", {"text": tail}))
+        return "".join(text_parts), calls, "".join(reasoning_parts), reason
+
+    async def _run_reply_phase(
+        self,
+        *,
+        reply_prior: list[dict[str, Any]],
+        question: str,
+        material: str,
+        emit: Emit | None,
+        answer: Answer,
+    ) -> str:
+        """第二阶段：独立系统提示词、独立上下文、无工具，流式生成正式回答。"""
+        provider = self.reply_provider or self.provider
+        answer.reply_model_id = str(getattr(provider, "model_id", ""))
+        budget = self.budget
+        background = reply_background(material, budget)
+        goal = reply_question(question, budget)
+        messages, _ = assemble_reply(reply_prior, question, material, budget)
+        temperature = self.config.reply_temperature
+        max_tokens = self.config.reply_max_tokens or self.config.max_tokens
+        partial = ""
+        continuation = 0
+        while True:
+            text, calls, reasoning, reason = await self._one_turn(
+                messages,
+                emit,
+                finishing=False,
+                has_body=bool(partial),
+                previous=partial,
+                provider=provider,
+                system=REPLY_SYSTEM_PROMPT,
+                tools=[],
+                stream=True,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+            if reason == "length" and continuation < 2:
+                partial += text
+                continuation += 1
+                continuation_prior = ([background] if background else []) + list(reply_prior)
+                next_messages = continuation_messages(
+                    continuation_prior, [], goal, partial, budget
+                )
+                if not next_messages:
+                    break
+                messages = next_messages
+                continue
+            return partial + text
+
+    def _fallback_cognition(self, grounding: Grounding, answer: Answer, question: str) -> str:
+        """认知阶段没有正文时，用已收集的结构化材料组成最小交接内容。"""
+        lines = [f"用户问题：{question}"]
+        citations = grounding.citations()
+        if citations:
+            lines.append("已查阅的项目位置：")
+            for item in citations[:8]:
+                lines.append(
+                    f"- [{item.path}:{item.lineno}]"
+                    + (f" {item.qualname}" if item.qualname else "")
+                )
+        if answer.knowledge_sources:
+            lines.append("已读取的知识资料：" + "、".join(
+                str((s.get("target") or {}).get("title") or "")
+                for s in answer.knowledge_sources
+                if isinstance(s, dict)
+            ))
+        if answer.web_sources:
+            lines.append("已查阅的网页：" + "、".join(
+                str(w.get("title") or w.get("url") or "")
+                for w in answer.web_sources
+                if isinstance(w, dict)
+            ))
+        if answer.execution:
+            lines.append("已生成开发执行计划：" + str(answer.execution.get("intent") or ""))
+        lines.append("认知阶段没有生成额外总结，请仅基于以上已取得材料回答；不要编造未取得的事实。")
+        return "\n".join(lines)
+
+    def _reply_material(
+        self,
+        *,
+        cognition: str,
+        question: str,
+        answer: Answer,
+        grounding: Grounding,
+        reference_blocks: list[str],
+        profile_note: str,
+    ) -> str:
+        """把结构化认知正文与运行时收集的来源分开整理成背景材料。"""
+        parts: list[str] = []
+        content = _render_cognition(cognition)
+        if content:
+            parts.append(content)
+        if reference_blocks:
+            parts.append("【显式参考资料】\n" + "\n\n".join(reference_blocks))
+        if profile_note.strip():
+            parts.append("【用户背景参考】\n" + profile_note.strip())
+        citations = _unique_sources(grounding.citations())
+        if citations:
+            rows = [
+                f"- [{item.path}:{item.lineno}]"
+                + (f" {item.qualname}" if item.qualname else "")
+                for item in citations[:20]
+            ]
+            parts.append("【项目来源（可引用）】\n" + "\n".join(rows))
+        if answer.knowledge_sources:
+            rows = []
+            for source in answer.knowledge_sources:
+                target = source.get("target") if isinstance(source, dict) else None
+                if not isinstance(target, dict):
+                    continue
+                rows.append(
+                    f"- {target.get('title') or ''} {target.get('href') or ''}"
+                    + (f"（章节：{target.get('section_title')}）" if target.get("section_title") else "")
+                )
+            if rows:
+                parts.append("【知识资料】\n" + "\n".join(dict.fromkeys(rows)))
+        if answer.web_sources:
+            rows = [
+                f"- {w.get('title') or ''} {w.get('url') or ''}".strip()
+                for w in answer.web_sources[:8]
+                if isinstance(w, dict)
+            ]
+            if rows:
+                parts.append("【外部资料】\n" + "\n".join(rows))
+        task_rows = []
+        if answer.learning_entries:
+            for entry in answer.learning_entries[:4]:
+                if isinstance(entry, dict) and entry.get("topic_id"):
+                    task_rows.append(
+                        f"- 已保存知识专题《{entry.get('title') or entry.get('topic_id')}》："
+                        f"/learn/{entry.get('topic_id')}"
+                    )
+        if answer.execution:
+            exec_plan = answer.execution
+            task_rows.append(
+                f"- 待批准执行计划：{exec_plan.get('intent') or ''}；"
+                f"涉及文件：{'、'.join(exec_plan.get('files') or []) or '未列出'}"
+            )
+        if task_rows:
+            parts.append("【任务结果】\n" + "\n".join(dict.fromkeys(task_rows)))
+        if not citations and not answer.knowledge_sources and not answer.web_sources:
+            parts.append("【重要缺口】\n本轮没有取得可引用的项目代码、知识资料或网页来源。")
+        material = "\n\n".join(parts) if parts else cognition
+        return truncate_bytes(material, max(2000, self.budget.max_message_bytes - 500))[0]
+
+
+# ── 第二阶段认知交接整理 ──────────────────────────────────────
+
+_COGNITION_LABELS = (
+    ("intent", "用户关注"),
+    ("facts", "相关事实"),
+    ("mechanisms", "关键机制"),
+    ("relationships", "模块关系"),
+    ("important_constraints", "重要约束"),
+    ("details", "必要细节"),
+)
+
+
+def _cognition_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (int, float, bool)):
+        return str(value)
+    try:
+        return json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return str(value).strip()
+
+
+def _parse_cognition(text: str) -> dict[str, Any] | None:
+    """解析第一阶段的结构化交接；旧式自由文本返回 None 由原文兜底。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    candidates = [raw]
+    if raw.startswith("```"):
+        lines = raw.splitlines()
+        if len(lines) >= 2 and lines[-1].strip() == "```":
+            candidates.append("\n".join(lines[1:-1]).strip())
+    start, end = raw.find("{"), raw.rfind("}")
+    if start != -1 and end > start:
+        candidates.append(raw[start : end + 1])
+
+    for candidate in candidates:
+        try:
+            payload = json.loads(candidate)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        parsed: dict[str, Any] = {}
+        for key, _label in _COGNITION_LABELS:
+            if key not in payload:
+                continue
+            value = payload.get(key)
+            if key == "intent":
+                if isinstance(value, list):
+                    value = "；".join(
+                        part for part in (_cognition_value(item) for item in value) if part
+                    )
+                else:
+                    value = _cognition_value(value)
+                if value.strip():
+                    parsed["intent"] = value.strip()
+                continue
+            if isinstance(value, list):
+                items = [part for part in (_cognition_value(item) for item in value) if part]
+            else:
+                item = _cognition_value(value)
+                items = [item] if item else []
+            if items:
+                parsed[key] = items
+        if parsed:
+            return parsed
+    return None
+
+
+def _render_cognition(cognition: str) -> str:
+    parsed = _parse_cognition(cognition)
+    if parsed is None:
+        content = str(cognition or "").strip()
+        return "【认知材料】\n" + content if content else ""
+    parts: list[str] = []
+    for key, label in _COGNITION_LABELS:
+        value = parsed.get(key)
+        if not value:
+            continue
+        if key == "intent":
+            parts.append(f"【{label}】\n{value}")
+            continue
+        parts.append(f"【{label}】\n" + "\n".join(f"- {item}" for item in value))
+    return "\n\n".join(parts)
+
+
+def _unique_sources(citations: list[Any]) -> list[Any]:
+    """按文件位置合并重复来源，背景材料只保留位置与符号，不重复贴源码片段。"""
+    seen: dict[tuple[str, int], Any] = {}
+    for item in citations:
+        key = (item.path, item.lineno)
+        current = seen.get(key)
+        if current is None or (not current.qualname and item.qualname):
+            seen[key] = item
+    return list(seen.values())
 
 
 # ── 消息构造 ──────────────────────────────────────────────────
 
 
-def _assistant_message(text: str, calls: list[ToolCall]) -> dict[str, Any]:
-    return {
+def _assistant_message(text: str, calls: list[ToolCall], reasoning: str = "") -> dict[str, Any]:
+    message: dict[str, Any] = {
         "role": "assistant",
         "content": text,
         "tool_calls": [
@@ -1041,6 +1543,10 @@ def _assistant_message(text: str, calls: list[ToolCall]) -> dict[str, Any]:
             for call in calls
         ],
     }
+    if reasoning:
+        # 思考模式下游要求把本轮 reasoning_content 回传；仅在上游真的产出时附带。
+        message["reasoning_content"] = reasoning
+    return message
 
 
 def _tool_message(call_id: str, content: str) -> dict[str, Any]:
@@ -1093,24 +1599,70 @@ def _update_focus(focus: Focus, tool_name: str, data: dict[str, Any]) -> Focus:
 
 
 def _collect_knowledge(answer: Answer, data: dict[str, Any]) -> None:
-    """教材工具的结果并进答案元数据（教材来源与项目 citation 分开放）。"""
+    """知识工具的结果并进答案元数据（知识来源与项目 citation 分开放）。"""
     sources = data.get("knowledge_sources")
     if isinstance(sources, list):
-        seen = {(item.get("target") or {}).get("topic_id") for item in answer.knowledge_sources}
+        seen = {
+            (
+                (item.get("target") or {}).get("topic_id"),
+                (item.get("target") or {}).get("section_id"),
+            )
+            for item in answer.knowledge_sources
+        }
         for item in sources:
-            topic_id = (item.get("target") or {}).get("topic_id")
-            if topic_id in seen:
+            target = item.get("target") or {}
+            key = (target.get("topic_id"), target.get("section_id"))
+            if key in seen:
                 continue
-            seen.add(topic_id)
+            seen.add(key)
             answer.knowledge_sources.append(item)
     entries = data.get("learning_entries")
     if isinstance(entries, list):
-        seen_entries = {item.get("topic_id") for item in answer.learning_entries}
+        seen_entries = {
+            (item.get("topic_id"), item.get("section_id")) for item in answer.learning_entries
+        }
         for item in entries:
-            if item.get("topic_id") in seen_entries:
+            key = (item.get("topic_id"), item.get("section_id"))
+            if item.get("topic_id") in (None, "") or key in seen_entries:
                 continue
-            seen_entries.add(item.get("topic_id"))
+            seen_entries.add(key)
             answer.learning_entries.append(item)
+
+
+def _collect_web(answer: Answer, data: dict[str, Any]) -> None:
+    """联网来源单独收集，最多保留 12 条；不进入项目代码引用集合。"""
+    sources = data.get("web_sources")
+    if not isinstance(sources, list):
+        return
+    by_url = {str(item.get("url")): item for item in answer.web_sources if item.get("url")}
+    for item in sources:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not url:
+            continue
+        clean = {
+            "title": str(item.get("title") or url)[:300],
+            "url": url,
+            "snippet": str(item.get("snippet") or "")[:500],
+            "summary": str(item.get("summary") or "")[:1200],
+            "site_name": str(item.get("site_name") or ""),
+            "date": item.get("date"),
+            "authority": item.get("authority"),
+            "source": str(item.get("source") or "web"),
+            "page_id": item.get("page_id"),
+            "fetched_at": item.get("fetched_at"),
+        }
+        if url in by_url:
+            existing = by_url[url]
+            for key, value in clean.items():
+                if value not in (None, "") and existing.get(key) in (None, ""):
+                    existing[key] = value
+            continue
+        if len(by_url) >= 12:
+            continue
+        by_url[url] = clean
+        answer.web_sources.append(clean)
 
 
 def _collect_evidence(answer: Answer, tool_name: str, data: dict[str, Any]) -> None:
@@ -1244,6 +1796,8 @@ def _summarize(call: ToolCall) -> str:
         "get_changes": "查变更",
         "get_design_decisions": "查设计说明",
         "get_module_overview": "看模块",
+        "propose_exploration": "整理探索方向",
+        "propose_execution": "准备执行计划",
     }.get(call.name, call.name)
     target = (
         args.get("query")
@@ -1269,6 +1823,10 @@ def _result_summary(error: str | None, data: dict[str, Any]) -> str:
     items = data.get("items")
     if isinstance(items, list):
         return f"返回 {len(items)} 条"
+    if isinstance(data.get("execution"), dict):
+        return "计划已生成，待批准"
+    if data.get("execution_already_proposed"):
+        return "已有待批准计划"
     return "完成"
 
 
@@ -1295,17 +1853,41 @@ def _citations_payload(answer: Answer) -> list[dict[str, Any]]:
 
 def _error_payload(exc: Exception) -> dict[str, Any]:
     name = type(exc).__name__
-    if name in {"UpstreamCircuitOpen", "UpstreamError"}:
+    if name == "UpstreamCircuitOpen":
         return {
             "code": "upstream_error",
             "title": "模型服务暂时不可用",
-            "hint": "检查 CI_LLM_API_KEY 与 CI_LLM_BASE_URL，或稍后重试",
+            "hint": "最近连续调用失败，已进入短暂冷却（约 20 秒）；请稍后重试，或到右上角「模型设置」点「测试」确认当前模型可用",
+        }
+    if name == "UpstreamError":
+        detail = str(exc).strip()
+        status = getattr(exc, "status", None)
+        lower = detail.lower()
+        if status == 402 or "insufficient balance" in lower:
+            title = "模型服务余额不足"
+            advice = "请到服务商充值，或在右上角「模型设置」切换到其他可用模型"
+        elif status in {401, 403}:
+            title = "模型密钥无效或未授权"
+            advice = "请到右上角「模型设置」检查当前供应商的 API Key，可点模型旁的「测试」验证"
+        elif status == 429:
+            title = "模型服务限流或额度受限"
+            advice = "稍后重试，或在右上角「模型设置」切换其他模型"
+        elif status == 404:
+            title = "模型型号不存在或不可用"
+            advice = "请到右上角「模型设置」核对模型型号，可点「拉取可用模型」确认"
+        else:
+            title = "模型服务返回错误"
+            advice = "可到右上角「模型设置」检查当前供应商/模型并测试连接"
+        return {
+            "code": "upstream_error",
+            "title": title,
+            "hint": f"{detail[:180]}｜{advice}" if detail else advice,
         }
     if name == "LLMNotConfigured":
         return {
             "code": "upstream_error",
             "title": "没有配置模型 API key",
-            "hint": "在 .env 里设置 CI_LLM_API_KEY",
+            "hint": "点右上角「模型设置」添加供应商与模型并设为当前，或设置 CI_LLM_API_KEY",
         }
     if "Timeout" in name:
         return {"code": "timeout", "title": "模型服务超时", "hint": "稍后重试或换更小的模型"}

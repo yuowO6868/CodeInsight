@@ -30,7 +30,7 @@ def assess(answer: Answer, *, knowledge_only: bool, source_version: dict | None)
     else:
         status, message = (
             "unverified",
-            "本轮没有正文代码引用；可查看实际查阅记录及教材来源。",
+            "本轮没有正文代码引用；可查看实际查阅记录及知识资料来源。",
         )
     return {
         **review,

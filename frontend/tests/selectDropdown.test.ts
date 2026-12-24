@@ -63,13 +63,13 @@ describe('自绘 listbox 契约（ADR 0017）', () => {
     expect(css).toContain('var(--motion-fast)')
   })
 
-  // CodeInsight 适配：织忆的调用方（settings/character/creation）未随基建
-  // 复制，这里改成扫本仓的全部调用方。目前唯一调用方是左栏的项目切换器。
-  it('原生 <select> 已全局退场（调用方全部迁移）', () => {
+  // 项目切换已改为侧栏列表，不再使用下拉选择器。
+  it('原生 <select> 已全局退场，左栏项目列表直接展示', () => {
     for (const path of ['../src/components/tree/LeftPanel.tsx', '../src/App.tsx']) {
       expect(readSource(path), path).not.toContain('<select')
     }
-    const left = readSource('../src/components/tree/LeftPanel.tsx')
-    expect(left).toContain("from '../common/Select'")
+    const left = readSource('../src/components/sidebar/UnifiedSidebar.tsx')
+    expect(left).not.toContain("from '../common/Select'")
+    expect(left).toContain('sidebar-project-list')
   })
 })

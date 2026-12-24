@@ -36,7 +36,7 @@ class GetFlowTool(BaseTool):
             items = [f for f in items if name in f["name"]][:1]
         if not items:
             return self.result(
-                "没有可核对的静态候选链路；可以直接读取入口源码继续分析。",
+                "没有可核对的静态候选链路。",
                 data={"items": [], "citations": []},
             )
         citations = [
@@ -64,7 +64,7 @@ class GetChangesTool(BaseTool):
     name = "get_changes"
     description = (
         "查看最近一次索引更新带来的代码变更：哪些文件/符号变了、谁受影响、"
-        "哪些设计说明已经过期。回答「这次改了什么」「会不会影响 X」时用。"
+        "哪些设计说明已经过期。"
     )
     parameters = {
         "type": "object",
@@ -139,10 +139,7 @@ class GetChangesTool(BaseTool):
 
 class GetDesignDecisionsTool(BaseTool):
     name = "get_design_decisions"
-    description = (
-        "查看项目的设计说明（ADR）及其对应的代码证据。"
-        "回答「为什么这么设计」时用；注意设计说明可能已经过期。"
-    )
+    description = "查看项目的设计说明（ADR）及其对应的代码证据；设计说明可能已经过期。"
     parameters = {
         "type": "object",
         "properties": {

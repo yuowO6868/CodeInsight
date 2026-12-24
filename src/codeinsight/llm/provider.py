@@ -14,6 +14,9 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
+DEFAULT_MAX_TOKENS = 100000
+"""默认输出上限：不人为压低，避免思考模型的 reasoning 占满额度导致空答案。"""
+
 
 @dataclass(frozen=True)
 class ToolCall:
@@ -43,6 +46,8 @@ class StreamChunk:
     text: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
     finish_reason: str | None = None
+    reasoning_content: str = ""
+    """思考模式增量（仅用于回传给上游，不直接展示给用户）。"""
 
 
 @runtime_checkable

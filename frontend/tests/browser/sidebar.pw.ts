@@ -10,7 +10,7 @@ test.beforeEach(async ({ page, request }) => {
   await page.addInitScript(pid => localStorage.setItem('ci.projectId', String(pid)), projectId)
   await page.goto('/')
   await expect(page.locator('.wb-center textarea')).toBeEnabled()
-  await expect(page.getByRole('button', { name: '选择项目', exact: true })).toContainText('订单服务')
+  await expect(page.getByRole('list', { name: '项目列表', exact: true })).toContainText('订单服务')
 })
 
 test.afterEach(async ({ request }) => { await request.delete(`/api/projects/${projectId}`) })
@@ -38,10 +38,10 @@ test('项目菜单、置顶分组与搜索筛选清楚可达，窄栏不溢出',
   await page.screenshot({ path: resolve('..', '.ci/browser/sidebar-conversations.png'), animations: 'disabled' })
   for (const width of [900, 1024, 1280, 1440]) {
     await page.setViewportSize({ width, height: 1000 })
-    if (!(await page.getByRole('button', { name: '选择项目', exact: true }).isVisible())) await page.getByRole('button', { name: '项目与对话', exact: true }).click()
+    if (!(await page.getByRole('button', { name: '订单服务', exact: true }).isVisible())) await page.getByRole('button', { name: '项目与对话', exact: true }).click()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
-  await page.getByRole('navigation', { name: '左栏内容' }).getByRole('button', { name: '文件', exact: true }).click()
+  await page.getByRole('navigation', { name: '工作台视图' }).getByRole('button', { name: '文件', exact: true }).click()
   await expect(page.getByTestId('tree-file').filter({ hasText: 'store.py' })).toBeVisible()
 })
 
@@ -68,7 +68,7 @@ test('确认移除清理该项目缓存，其他项目和磁盘源码仍可用',
   await dialog.getByRole('checkbox').check()
   await dialog.getByRole('button', { name: '确认移除', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '选择项目', exact: true })).toContainText('example-main')
+  await expect(page.getByRole('list', { name: '项目列表', exact: true })).toContainText('example-main')
   expect((await request.get(`/api/projects/${projectId}`)).status()).toBe(404)
   expect((await request.get('/api/projects/1/code?path=store.py&start_line=1&end_line=6')).status()).toBe(200)
   const values = await page.evaluate(async pid => {

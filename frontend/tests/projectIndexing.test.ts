@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectDetail } from '../src/api/types'
 
 const mocks = vi.hoisted(() => ({
-  create: vi.fn(), get: vi.fn(), files: vi.fn(), poll: vi.fn(), switchProject: vi.fn(), version: vi.fn(), chatProject: { id: null as number | null },
+  create: vi.fn(), get: vi.fn(), files: vi.fn(), poll: vi.fn(), switchProject: vi.fn(), activateProject: vi.fn(), startCompose: vi.fn(), version: vi.fn(), chatProject: { id: null as number | null, composing: false },
 }))
 vi.mock('../src/api/dataSource', () => ({ api: {
   createProject: mocks.create, getProject: mocks.get, getProjectFiles: mocks.files,
 } }))
 vi.mock('../src/api/importFlow', () => ({ waitForIndexing: mocks.poll }))
-vi.mock('../src/store/chatStore', () => ({ chatStore: { getState: () => ({ projectId: mocks.chatProject.id, switchProject: mocks.switchProject }) } }))
+vi.mock('../src/store/chatStore', () => ({ chatStore: { getState: () => ({ projectId: mocks.chatProject.id, composing: mocks.chatProject.composing, switchProject: mocks.switchProject, activateProject: mocks.activateProject, startCompose: mocks.startCompose }), setState: vi.fn() } }))
 vi.mock('../src/store/workbenchStore', () => ({ workbenchStore: { getState: () => ({ setIndexVersion: mocks.version }) } }))
 
 const { projectStore } = await import('../src/store/projectStore')
@@ -24,6 +24,7 @@ beforeEach(() => {
   mocks.get.mockResolvedValue(detail())
   mocks.files.mockResolvedValue([])
   mocks.switchProject.mockResolvedValue(undefined)
+  mocks.activateProject.mockResolvedValue(undefined)
   mocks.poll.mockResolvedValue(detail())
   projectStore.setState({ projects: [], currentProjectId: null, currentDetail: null, files: [], indexActivities: {}, importing: false, importError: '', error: '', loading: false })
 })

@@ -3,13 +3,16 @@
  * 契约 §0.5）、文件与符号（左栏树的数据源）、导入项目的轮询状态。
  */
 import { createStore } from 'zustand'
-import { api } from '../api/dataSource'
+import { api, isMockMode } from '../api/dataSource'
 import { waitForIndexing } from '../api/importFlow'
 import { ApiError } from '../api/client'
 import type { FileEntry, ProjectDetail, ProjectSummary, SymbolListItem } from '../api/types'
 import { chatStore } from './chatStore'
 import type { IndexActivity, ProjectStore } from './types'
 import { workbenchStore } from './workbenchStore'
+import { conversationTreeStore } from './conversationTreeStore'
+import { sidebarUiStore } from './sidebarUiStore'
+import { filesViewStore } from './filesViewStore'
 import { hotState } from './hotState'
 import { removeProjectLocal } from './persistence'
 
@@ -176,24 +179,82 @@ export const projectStore = hotState(import.meta.hot, 'projects', () => createSt
       const preferred = projects.find((p) => p.id === stored)?.id ?? projects[0]?.id ?? null
       if (preferred !== null) {
         set({ currentProjectId: preferred })
-        await chatStore.getState().switchProject(preferred)
         storeProjectId(preferred)
-        await loadProjectData(set, preferred)
-      } else chatStore.setState({ loading: false })
+        await conversationTreeStore.getState().load({ archived: false })
+        await Promise.all([
+          chatStore.getState().activateProject(preferred),
+          loadProjectData(set, preferred),
+        ])
+      } else chatStore.getState().startCompose(null)
     } catch (e) {
       chatStore.setState({ loading: false })
       set({ error: e instanceof Error ? e.message : String(e) })
     }
   },
 
-  selectProject: async (id: number) => {
+  focusProject: async (id: number, options?: { activateConversation?: boolean }) => {
     if (get().currentProjectId === id) return
     set({ currentProjectId: id, currentDetail: null, files: [], symbolsByPath: new Map(), loadingPaths: new Set(), loading: true, error: '' })
     storeProjectId(id)
-    // 切项目：会话按项目隔离（切回来会恢复该项目的对话），
-    // 工作台与中栏视图重置，避免带着上一个项目的上下文继续看。
-    await chatStore.getState().switchProject(id)
+    // 切项目只更新项目上下文与数据；中栏模块保持不变，不自动新建会话。
+    if (options?.activateConversation !== false) {
+      await chatStore.getState().activateProject(id)
+    } else {
+      chatStore.setState({ projectId: id })
+    }
     await loadProjectData(set, id)
+  },
+
+  selectProject: async (id: number) => {
+    await get().focusProject(id)
+  },
+
+  refreshIndexState: async () => {
+    const id = get().currentProjectId
+    if (id === null || isMockMode || get().importing) return
+    if (typeof document !== 'undefined' && document.hidden) return
+    const before = get().currentDetail
+    if (!before || before.id !== id) return
+    const activity = get().indexActivities[id]
+    if (activity && ['indexing', 'syncing'].includes(activity.phase)) return
+    try {
+      const detail = await api.getProject(id)
+      if (get().currentProjectId !== id) return
+      const current = get().currentDetail
+      if (!current) return
+      const versionChanged = current.head_commit !== detail.head_commit
+        || current.index_epoch !== detail.index_epoch
+      const statusChanged = current.status !== detail.status
+        || current.index_error !== detail.index_error
+        || current.source_available !== detail.source_available
+      if (!versionChanged && !statusChanged) return
+      set(state => ({
+        projects: state.projects.map(project => project.id === id ? {
+          ...project,
+          name: detail.name,
+          root_path: detail.root_path,
+          head_commit: detail.head_commit,
+          head_branch: detail.head_branch,
+          indexed_at: detail.indexed_at,
+          index_epoch: detail.index_epoch,
+          files: detail.files,
+          symbols: detail.symbols,
+          chunks: detail.chunks,
+        } : project),
+      }))
+      if (detail.status === 'indexing') {
+        set({ currentDetail: detail })
+        observeIndex(detail)
+        return
+      }
+      if (versionChanged) await loadProjectData(set, id)
+      else {
+        set({ currentDetail: detail })
+        observeIndex(detail)
+      }
+    } catch {
+      // 轻量轮询失败不打断当前工作，下个检查周期再试。
+    }
   },
 
   removeProject: async (id: number) => {
@@ -201,6 +262,9 @@ export const projectStore = hotState(import.meta.hot, 'projects', () => createSt
     indexMonitors.get(id)?.abort()
     indexMonitors.delete(id)
     chatStore.getState().forgetProject(id)
+    conversationTreeStore.getState().removeProject(id)
+    sidebarUiStore.getState().removeProject(id)
+    filesViewStore.getState().clearProject(id)
     // 确认框卸载前完成缓存清理，避免切换项目后仍残留旧项目的本地记录。
     await removeProjectLocal(id)
     const remaining = get().projects.filter(p => p.id !== id)
@@ -208,8 +272,11 @@ export const projectStore = hotState(import.meta.hot, 'projects', () => createSt
     if (get().currentProjectId === id) {
       set({ currentProjectId: null, currentDetail: null, files: [], symbolsByPath: new Map(), loadingPaths: new Set(), loading: false, error: '' })
       storeProjectId(null)
-      if (remaining.length) await get().selectProject(remaining[0].id)
-      else if (typeof history !== 'undefined') history.replaceState(null, '', '/')
+      if (remaining.length) await get().focusProject(remaining[0].id)
+      else {
+        chatStore.getState().startCompose(null)
+        if (typeof history !== 'undefined') history.replaceState(null, '', '/')
+      }
     }
   },
 
@@ -268,7 +335,7 @@ export const projectStore = hotState(import.meta.hot, 'projects', () => createSt
   },
 
   importProject: async (rootPath: string, name?: string, ref?: string) => {
-    if (get().importing) return
+    if (get().importing) return null
     set({ importing: true, importError: '' })
     try {
       const created = await api.createProject({
@@ -297,12 +364,15 @@ export const projectStore = hotState(import.meta.hot, 'projects', () => createSt
       storeProjectId(created.id)
       // 202 代表任务已接受；状态轮询不阻塞提交弹窗，也不能回写后来选择的项目。
       monitorIndex(created.id)
-      if (chatStore.getState().projectId !== created.id) void chatStore.getState().switchProject(created.id).catch(error => {
-        if (get().currentProjectId === created.id) set({ loading: false, error: `项目状态读取失败：${error instanceof Error ? error.message : String(error)}` })
-      })
+      const chat = chatStore.getState()
+      const wasComposing = Boolean(chat.composing)
+      // 导入成功只选中项目并回到空白启动界面，不自动创建任何会话记录。
+      chat.startCompose(created.id, { preserveDraft: wasComposing })
+      return created.id
     } catch (e) {
       const msg = errorText(e)
       set({ importError: msg })
+      return null
     } finally {
       set({ importing: false })
     }

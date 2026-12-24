@@ -2,7 +2,7 @@
 import { chatStore } from './chatStore'
 import { projectStore } from './projectStore'
 import { viewStore } from './viewStore'
-import { workbenchStore } from './workbenchStore'
+import { activateWorkbench, workbenchStore } from './workbenchStore'
 import type { RightPanel } from './types'
 import { getKnowledgeTopic } from '../api/learning'
 
@@ -12,12 +12,22 @@ export async function restoreLocation() {
   const address = new URL(location.href), params = address.searchParams
   try {
     const project = Number(params.get('project'))
-    if (project > 0 && projectStore.getState().currentProjectId !== project) await projectStore.getState().selectProject(project)
+    const changedProject = project > 0 && projectStore.getState().currentProjectId !== project
+    if (changedProject) {
+      await projectStore.getState().focusProject(project, { activateConversation: false })
+    }
     const pid = projectStore.getState().currentProjectId
     const cid = params.get('conversation')
-    if (pid && cid && chatStore.getState().conversationId !== cid) await chatStore.getState().openConversation(pid, cid)
+    if (pid && cid && (chatStore.getState().conversationId !== cid || chatStore.getState().projectId !== pid)) {
+      // URL 可以只描述项目和模块；有会话才恢复会话，不强制切模块或新建会话。
+      await chatStore.getState().openConversation(pid, cid)
+    } else if (project > 0 && pid && !cid) {
+      // 地址里只有项目、没有会话 = 新建对话的空白启动界面；不创建任何会话记录。
+      chatStore.getState().startCompose(pid)
+      if (typeof indexedDB !== 'undefined') await activateWorkbench(`project:${pid}`)
+    }
     const view = params.get('view')
-    if (view === 'chat' || view === 'graph' || view === 'timeline') viewStore.getState().setCenterTab(view)
+    if (view === 'chat' || view === 'files' || view === 'graph' || view === 'timeline') viewStore.getState().setCenterTab(view)
     const material = params.get('material')
     if (material) {
       const panel: RightPanel = JSON.parse(material)
@@ -25,7 +35,8 @@ export async function restoreLocation() {
         (panel.mode === 'file' && typeof panel.path === 'string' && Number.isInteger(panel.lineno)) ||
         (panel.mode === 'symbol' && typeof panel.qualname === 'string') ||
         (panel.mode === 'knowledge' && typeof panel.target?.topic_id === 'string' && typeof panel.target?.version === 'string') ||
-        (panel.mode === 'concept' && typeof panel.conceptId === 'string') || panel.mode === 'evidence' || panel.mode === 'knowledge-tree')
+        (panel.mode === 'concept' && typeof panel.conceptId === 'string') || panel.mode === 'evidence' || panel.mode === 'knowledge-tree' ||
+        (panel.mode === 'webpage' && typeof panel.url === 'string' && /^https?:\/\//.test(panel.url)))
         || (panel?.mode === 'exploration' && panel.projectId === pid && typeof panel.conversationId === 'string' && typeof panel.requestId === 'string' && typeof panel.target?.topic_id === 'string')
       if (valid) workbenchStore.getState().openMaterial(panel)
     } else {
@@ -43,10 +54,11 @@ export function startNavigation() {
   let previous = ''
   const update = (replace = false) => {
     const chat = chatStore.getState(), project = projectStore.getState().currentProjectId
-    if (restoring || chat.loading || !project || !chat.conversationId) return
+    if (restoring || chat.loading || !project) return
     const panel = workbenchStore.getState().rightPanel
-    const params = new URLSearchParams({ project: String(project), conversation: chat.conversationId,
-      view: viewStore.getState().centerTab, material: JSON.stringify(panel) })
+    const params = new URLSearchParams({ project: String(project), view: viewStore.getState().centerTab, material: JSON.stringify(panel) })
+    const pending = chat.pendingConversationId !== null && chat.pendingConversationId === chat.conversationId
+    if (chat.conversationId && !pending) params.set('conversation', chat.conversationId)
     const path = panel.mode === 'knowledge' ? `/learn/${panel.target.topic_id}` : '/'
     const hash = panel.mode === 'knowledge' && panel.target.section_id ? `#${panel.target.section_id}` : ''
     const next = `${path}?${params}${hash}`
@@ -62,7 +74,7 @@ export function startNavigation() {
     history[replace ? 'replaceState' : 'pushState'](null, '', next)
   }
   update(true)
-  const unsubs = [workbenchStore.subscribe(() => update()), viewStore.subscribe(() => update()), chatStore.subscribe(() => update())]
+  const unsubs = [workbenchStore.subscribe(() => update()), viewStore.subscribe(() => update()), chatStore.subscribe(() => update()), projectStore.subscribe(() => update())]
   const pop = () => { previous = location.pathname + location.search + location.hash; void restoreLocation() }
   addEventListener('popstate', pop)
   return () => { unsubs.forEach(fn => fn()); removeEventListener('popstate', pop) }

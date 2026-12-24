@@ -42,7 +42,7 @@ test('新增实验文件无需更新索引即可问答，来源、分页和刷�
     await expect(reader.locator('.monaco-editor')).toContainText('MRR=0.99')
     expect((await (await request.get(`/api/projects/${pid}`)).json()).index_epoch).toBe(1)
     await page.screenshot({ path: resolve('../.ci/browser/workspace-first.png'), animations: 'disabled' })
-    await page.getByRole('button', { name: '文件', exact: true }).click()
+    await page.getByRole('navigation', { name: '工作台视图' }).getByRole('button', { name: '文件', exact: true }).click()
     await page.getByPlaceholder('搜索文件或符号…').fill('score_output')
     await expect(page.getByTestId('tree-file').filter({ hasText: 'score_output.txt' })).toBeVisible()
     // 工作区树从实际目录载入，不要求索引存在这个文件。

@@ -516,3 +516,117 @@ CREATE TABLE IF NOT EXISTS execution_task (
 );
 CREATE INDEX IF NOT EXISTS ix_execution_project ON execution_task(project_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_execution_status ON execution_task(project_id, status);
+
+-- ─────────────────────────────────────────────────────────────
+-- 知识库资产（项目专题、参考资料、统一检索）与网页缓存
+-- ─────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS knowledge_item (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind           TEXT NOT NULL CHECK(kind IN ('topic', 'reference')),
+    title          TEXT NOT NULL,
+    summary        TEXT NOT NULL DEFAULT '',
+    body           TEXT NOT NULL DEFAULT '',
+    source_type    TEXT NOT NULL DEFAULT '',   -- project|web|markdown|text|pdf|link
+    source_url     TEXT NOT NULL DEFAULT '',
+    project_id     INTEGER REFERENCES project(id) ON DELETE SET NULL,
+    head_commit    TEXT,
+    index_epoch    INTEGER,
+    metadata_json  TEXT NOT NULL DEFAULT '{}',
+    sources_json   TEXT NOT NULL DEFAULT '[]',
+    status         TEXT NOT NULL DEFAULT 'ready',
+    content_sha256 TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS ix_knowledge_item_kind ON knowledge_item(kind, updated_at DESC);
+CREATE INDEX IF NOT EXISTS ix_knowledge_item_project ON knowledge_item(project_id, kind);
+
+CREATE TABLE IF NOT EXISTS knowledge_section (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id     INTEGER NOT NULL REFERENCES knowledge_item(id) ON DELETE CASCADE,
+    section_id  TEXT NOT NULL,
+    ordinal     INTEGER NOT NULL,
+    title       TEXT NOT NULL,
+    content     TEXT NOT NULL,
+    UNIQUE(item_id, section_id)
+);
+CREATE INDEX IF NOT EXISTS ix_knowledge_section_item ON knowledge_section(item_id, ordinal);
+
+CREATE TABLE IF NOT EXISTS knowledge_chunk (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id        INTEGER NOT NULL REFERENCES knowledge_item(id) ON DELETE CASCADE,
+    section_id     TEXT NOT NULL,
+    ordinal        INTEGER NOT NULL DEFAULT 0,
+    title          TEXT NOT NULL DEFAULT '',
+    content        TEXT NOT NULL,
+    token_text     TEXT NOT NULL,
+    content_sha256 TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_knowledge_chunk_item ON knowledge_chunk(item_id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
+    token_text,
+    content='knowledge_chunk',
+    content_rowid='id',
+    tokenize = "unicode61 tokenchars '_'"
+);
+
+CREATE TRIGGER IF NOT EXISTS knowledge_chunk_ai AFTER INSERT ON knowledge_chunk BEGIN
+    INSERT INTO knowledge_fts(rowid, token_text) VALUES (new.id, new.token_text);
+END;
+CREATE TRIGGER IF NOT EXISTS knowledge_chunk_ad AFTER DELETE ON knowledge_chunk BEGIN
+    INSERT INTO knowledge_fts(knowledge_fts, rowid, token_text) VALUES('delete', old.id, old.token_text);
+END;
+CREATE TRIGGER IF NOT EXISTS knowledge_chunk_au AFTER UPDATE OF token_text ON knowledge_chunk BEGIN
+    INSERT INTO knowledge_fts(knowledge_fts, rowid, token_text) VALUES('delete', old.id, old.token_text);
+    INSERT INTO knowledge_fts(rowid, token_text) VALUES (new.id, new.token_text);
+END;
+
+CREATE TABLE IF NOT EXISTS knowledge_embedding (
+    chunk_id    INTEGER NOT NULL REFERENCES knowledge_chunk(id) ON DELETE CASCADE,
+    model_id    TEXT NOT NULL,
+    vec         BLOB NOT NULL,
+    text_sha256 TEXT NOT NULL,
+    PRIMARY KEY (chunk_id, model_id)
+);
+
+CREATE TABLE IF NOT EXISTS web_page (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    url           TEXT NOT NULL UNIQUE,
+    title         TEXT NOT NULL DEFAULT '',
+    content       TEXT NOT NULL DEFAULT '',
+    summary       TEXT NOT NULL DEFAULT '',
+    site_name     TEXT NOT NULL DEFAULT '',
+    published_at  TEXT,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    fetched_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- ─────────────────────────────────────────────────────────────
+-- 用户认知记录（轻量、可编辑；不代表知识掌握度）
+-- ─────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS user_cognition (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id    INTEGER REFERENCES project(id) ON DELETE CASCADE,
+    project_key   INTEGER NOT NULL DEFAULT 0,
+    category      TEXT NOT NULL,
+    key           TEXT NOT NULL,
+    summary       TEXT NOT NULL,
+    detail        TEXT NOT NULL DEFAULT '',
+    evidence_json TEXT NOT NULL DEFAULT '[]',
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    weight        REAL NOT NULL DEFAULT 1,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(project_key, category, key)
+);
+CREATE INDEX IF NOT EXISTS ix_user_cognition_project ON user_cognition(project_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_cognition_embedding (
+    cognition_id INTEGER PRIMARY KEY REFERENCES user_cognition(id) ON DELETE CASCADE,
+    model_id     TEXT NOT NULL,
+    vec          BLOB NOT NULL,
+    text_sha256  TEXT NOT NULL
+);

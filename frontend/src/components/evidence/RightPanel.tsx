@@ -1,7 +1,7 @@
 /** 证据、代码与知识共用右栏导航；滚动位置按来路保存。 */
 import { useLayoutEffect, useRef } from 'react'
 import { useStore } from 'zustand'
-import { ArrowLeft, ArrowRight, BookOpen, Code2, MoreHorizontal, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, Code2, Globe, MoreHorizontal, X } from 'lucide-react'
 import ActionMenu from '../common/ActionMenu'
 import { panelKey, workbenchStore } from '../../store/workbenchStore'
 import EvidenceList from './EvidenceList'
@@ -9,6 +9,7 @@ import SymbolDetailCard from './SymbolDetailCard'
 import ConceptCard from '../concept/ConceptCard'
 import KnowledgeDirectory from '../learning/KnowledgeDirectory'
 import KnowledgeArticle from '../learning/KnowledgeArticle'
+import WebpageReader from '../learning/WebpageReader'
 import ContextReading from '../exploration/ContextReading'
 import FilePanel from './FilePanel'
 import { layoutStore } from '../../store/layoutStore'
@@ -23,8 +24,9 @@ const titles: Record<string, string> = {
   symbol: '代码位置',
   concept: '概念说明',
   file: '源码',
-  knowledge: '教材',
-  'knowledge-tree': '教材目录',
+  knowledge: '知识资料',
+  'knowledge-tree': '知识库',
+  webpage: '网页资料',
 }
 
 export default function RightPanel() {
@@ -103,7 +105,7 @@ export default function RightPanel() {
           <button
             onClick={() => workbenchStore.getState().openKnowledgeTree()}
             className="wb-icon-button text-accent"
-            aria-label="教材目录" title="教材目录"
+            aria-label="知识库" title="知识库"
           >
             <BookOpen size={17} />
           </button>
@@ -118,7 +120,7 @@ export default function RightPanel() {
                 const next = event.key === 'ArrowRight' ? (index + 1) % state.tabs.length : event.key === 'ArrowLeft' ? (index + state.tabs.length - 1) % state.tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? state.tabs.length - 1 : null
                 if (next !== null) { event.preventDefault(); state.activateTab(state.tabs[next].id); requestAnimationFrame(() => document.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="阅读材料页签"] [role="tab"]')[next]?.focus()) }
               }}>
-              {tab.panel.mode === 'file' || tab.panel.mode === 'symbol' ? <Code2 aria-hidden="true" size={11} className="mr-1 inline" /> : tab.panel.mode === 'knowledge' ? <BookOpen aria-hidden="true" size={11} className="mr-1 inline" /> : null}
+              {tab.panel.mode === 'file' || tab.panel.mode === 'symbol' ? <Code2 aria-hidden="true" size={11} className="mr-1 inline" /> : tab.panel.mode === 'knowledge' || tab.panel.mode === 'knowledge-tree' ? <BookOpen aria-hidden="true" size={11} className="mr-1 inline" /> : tab.panel.mode === 'webpage' ? <Globe aria-hidden="true" size={11} className="mr-1 inline" /> : null}
               {tab.title}
               {state.tabs.some(other => other.id !== tab.id && other.title === tab.title) && <span aria-hidden="true" className="ml-1 text-[9px] text-slate-400">{tab.panel.mode === 'knowledge' ? tab.panel.target.version.slice(0, 6) : tab.panel.mode === 'file' || tab.panel.mode === 'symbol' ? tab.panel.version?.slice(0, 6) : ''}</span>}
             </button>
@@ -143,14 +145,17 @@ export default function RightPanel() {
         onScroll={onScroll}
         className="min-h-0 flex-1 overflow-y-auto px-4 py-4"
       >
-        <div key={key} className="wb-material-enter">
+        <div key={`${state.workspaceKey ?? ''}:${key}`} className="wb-material-enter">
           {panel.mode === 'evidence' && <EvidenceList messageId={panel.messageId} />}
           {panel.mode === 'symbol' && (
-            <SymbolDetailCard qualname={panel.qualname} focusLine={panel.lineno} version={panel.version} />
+            <SymbolDetailCard projectId={projectId ?? undefined} qualname={panel.qualname} focusLine={panel.lineno} version={panel.version} />
           )}
           {panel.mode === 'concept' && <ConceptCard key={`${projectId}:${panel.conceptId}`} conceptId={panel.conceptId} />}
-          {panel.mode === 'knowledge-tree' && <KnowledgeDirectory />}
+          {panel.mode === 'knowledge-tree' && <KnowledgeDirectory key={`${state.workspaceKey ?? ''}:knowledge-tree`} />}
           {panel.mode === 'knowledge' && <KnowledgeArticle target={panel.target} />}
+          {panel.mode === 'webpage' && (
+            <WebpageReader url={panel.url} title={panel.title} snippet={panel.snippet} pageId={panel.pageId} />
+          )}
           {panel.mode === 'exploration' && <ContextReading {...panel} />}
           {panel.mode === 'file' && <FilePanel path={panel.path} lineno={panel.lineno} version={panel.version} indexEpoch={panel.indexEpoch} sourceKind={panel.sourceKind} contentSha={panel.contentSha} versionMissing={panel.versionMissing} />}
         </div>

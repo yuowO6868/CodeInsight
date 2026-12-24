@@ -72,7 +72,7 @@ describe('Markdown 原文选区', () => {
     expect(originals).toContain('函数😀')
     expect(originals).toContain('表')
     expect(originals).toContain('示例')
-    expect(html).toContain('x ** 2')
+    expect(html.replace(/<[^>]+>/g, '')).toContain('x ** 2')
     expect(html).not.toContain('href="/learn/sql-database"')
   })
 })

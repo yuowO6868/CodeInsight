@@ -63,8 +63,21 @@ def test_real_process_restart_keeps_history_and_interrupts_partial_turn(data_dir
         with request("/projects/1/conversations", {}) as response:
             cid = json.load(response)["id"]
         common = {"project_id": 1, "conversation_id": cid}
+        with request("/knowledge/topics/sql-database") as response:
+            topic = json.load(response)
         with request(
-            "/query", {**common, "request_id": "first", "question": "SQL 是什么"}
+            "/query",
+            {
+                **common,
+                "request_id": "first",
+                "question": "SQL 是什么",
+                "reading_context": {
+                    "kind": "knowledge",
+                    "topic_id": topic["id"],
+                    "section_id": topic["sections"][0]["id"],
+                    "version": topic["version"],
+                },
+            },
         ) as response:
             assert json.load(response)["knowledge_sources"]
         with request(f"/projects/1/conversations/{cid}") as response:

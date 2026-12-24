@@ -14,7 +14,7 @@ import { projectStore } from '../../store/projectStore'
 import Modal from '../common/Modal'
 import Button from '../common/Button'
 
-export default function ImportProjectDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function ImportProjectDialog({ open, onClose, onImported }: { open: boolean; onClose: () => void; onImported?: (projectId: number) => void }) {
   const importing = useStore(projectStore, (s) => s.importing)
   const importError = useStore(projectStore, (s) => s.importError)
   const [rootPath, setRootPath] = useState('')
@@ -42,10 +42,13 @@ export default function ImportProjectDialog({ open, onClose }: { open: boolean; 
   const submit = async () => {
     if (!rootPath.trim()) return
     setPickerError('')
-    await projectStore.getState().importProject(rootPath.trim(), name.trim() || undefined, ref.trim() || undefined)
+    const createdId = await projectStore.getState().importProject(rootPath.trim(), name.trim() || undefined, ref.trim() || undefined)
     // 成功（开始轮询）即关对话框：状态交给左栏状态行；
     // 失败（importError 非空）留在对话框里让用户改了再试。
-    if (!projectStore.getState().importError) onClose()
+    if (!projectStore.getState().importError) {
+      if (createdId !== null) onImported?.(createdId)
+      onClose()
+    }
   }
 
   const inputCls =

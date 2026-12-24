@@ -24,6 +24,7 @@ from codeinsight.cognitive.concepts.learning_models import KnowledgeError
 from codeinsight.cognitive.concepts.library_loader import get_learning_library
 from codeinsight.cognitive.concepts.service import KnowledgeService
 from codeinsight.cognitive.embedding.siliconflow import SiliconFlowEmbedder
+from codeinsight.cognitive.knowledge.service import KnowledgeHub
 from codeinsight.cognitive.retrieval.retriever import (
     ALL_LANES,
     LANE_BM25,
@@ -36,6 +37,7 @@ from codeinsight.cognitive.retrieval.retriever import (
 from codeinsight.config import Settings
 from codeinsight.config import settings as default_settings
 from codeinsight.llm.openai_compat import LLMNotConfigured, OpenAICompatProvider
+from codeinsight.llm.profiles import resolve_provider, resolve_reply_provider
 from codeinsight.storage.sqlite import ensure_schema, open_sqlite
 
 DEFAULT_AGENT_LANES = frozenset({LANE_BM25, LANE_SYMBOL, LANE_CONCEPT, LANE_DENSE})
@@ -81,12 +83,14 @@ def open_agent(
     *,
     store: ConversationStore | None = None,
     provider=None,
+    reply_provider=None,
     embedder=None,
     concepts_dir: str | Path | None = Path("knowledge/concepts"),
     lanes: frozenset[str] | None = None,
     budget: ContextBudget | None = None,
     config: RuntimeConfig | None = None,
     settings: Settings | None = None,
+    web_enabled: bool | None = None,
 ) -> AgentSession:
     """打开某个项目的 Agent 会话。
 
@@ -140,7 +144,16 @@ def open_agent(
         max_message_bytes=conf.max_context_message_bytes,
         max_tool_result_bytes=12_000,
     )
-    provider = provider if provider is not None else build_provider(conf)
+    if provider is None:
+        # 设置窗口保存的档案 / 环境变量优先；都没有时仍返回旧的 provider，
+        # 让 runtime 在真正调用时给出可操作的“未配置”提示。
+        provider = resolve_provider(path.parent, conf) or build_provider(conf)
+    two_stage = bool(conf.two_stage_enabled) and reply_provider is not False
+    if two_stage:
+        reply = reply_provider if reply_provider is not None else resolve_reply_provider(path.parent, conf)
+        reply_provider = reply or provider
+    else:
+        reply_provider = None
 
     if concepts_dir is not None:
         from codeinsight.cognitive.indexing.concepts_sync import refresh_project_concepts
@@ -158,6 +171,31 @@ def open_agent(
 
         logging.getLogger(__name__).warning("内置知识库暂不可用：%s", exc)
 
+    # 统一知识库服务：内置教材只读资产 + 数据库中的项目专题/参考资料。
+    hub = KnowledgeHub(
+        conn,
+        library=learning.library if learning is not None else None,
+        embedder=embedder,
+    )
+
+    # 联网服务：独立于主模型 Provider；用户关闭或未配置密钥时不注册联网工具。
+    from codeinsight.web.deepseek import build_web_service, load_web_config
+
+    web_config = load_web_config(path.parent, conf)
+    use_web = web_config.enabled if web_enabled is None else bool(web_enabled)
+    web_service = build_web_service(path.parent, conf) if use_web else None
+    if web_service is not None and not web_service.available:
+        web_service = None
+
+    execution_available = False
+    try:
+        from codeinsight.execution.selection import executor_available
+
+        execution_available = executor_available(Path(str(row["root_path"])))
+    except Exception:
+        # 执行只是可选能力；探测失败不能挡住普通问答。
+        execution_available = False
+
     services = ToolServices(
         conn=conn,
         project_id=project_id,
@@ -168,10 +206,15 @@ def open_agent(
         concepts_dir=Path(concepts_dir) if concepts_dir else None,
         provider=provider,
         learning=learning,
+        hub=hub,
+        web_service=web_service,
+        execution_available=execution_available,
     )
     runtime = AgentRuntime(
         learning=learning,
+        hub=hub,
         provider=provider,
+        reply_provider=reply_provider,
         registry=build_tools(services),
         store=store if store is not None else _DEFAULT_STORE,
         conn=conn,
@@ -182,6 +225,7 @@ def open_agent(
             max_tokens=conf.llm_max_tokens,
             max_model_turns=conf.max_model_turns,
             max_tool_calls_per_turn=conf.max_tool_calls_per_turn,
+            reply_temperature=getattr(conf, "reply_temperature", 0.6),
         ),
     )
     return AgentSession(

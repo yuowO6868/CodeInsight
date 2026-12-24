@@ -75,6 +75,25 @@ def test_search_and_project_isolation(repository):
         repo.get(2, "a")
 
 
+def test_delete_conversation_scoped_cascades_and_rejects_running(repository):
+    repo = repository
+    finish(repo, "a", "r1", "第一段", "答一")
+    finish(repo, "b", "r2", "第二段", "答二")
+    repo.reserve(1, "busy", "r3", "还在跑", None)
+
+    with pytest.raises(ValueError):
+        repo.delete(1, "busy")
+    with pytest.raises(LookupError):
+        repo.delete(2, "a")
+
+    repo.delete(1, "a")
+    with pytest.raises(LookupError):
+        repo.get(1, "a")
+    assert repo.turn(1, "a", "r1") is None
+    assert repo.turn(1, "b", "r2") is not None
+    assert repo.turn(1, "busy", "r3") is not None
+
+
 def test_v2_upgrade_and_legacy_backfill_preserve_project(repository, data_dir):
     conn = repository.conn
     conn.execute(
@@ -112,11 +131,18 @@ def test_real_api_restores_context_after_app_restart_and_replays_request(reposit
     try:
         with TestClient(create_app()) as client:
             cid = client.post("/projects/1/conversations").json()["id"]
+            topic = client.get("/knowledge/topics/sql-database").json()
             request = {
                 "project_id": 1,
                 "conversation_id": cid,
                 "request_id": "stable",
                 "question": "SQL 是什么",
+                "reading_context": {
+                    "kind": "knowledge",
+                    "topic_id": topic["id"],
+                    "section_id": topic["sections"][0]["id"],
+                    "version": topic["version"],
+                },
             }
             first = client.post("/query", json=request)
             assert first.status_code == 200 and first.json()["knowledge_sources"]
@@ -148,3 +174,45 @@ def test_utf16_selection_does_not_split_emoji():
         utf16_slice("前😀后", 1, 2)
     with pytest.raises(SelectionError):
         utf16_slice("abc", 0, 9)
+
+
+def test_turn_read_falls_back_to_live_execution_state(repository) -> None:
+    """历史回合里存的 execution 快照落后于 execution_task 时，读取以任务表为准（请求 0033）。"""
+    import json as _json
+
+    pid = 1
+    repository.create(pid, "c-exec")
+    repository.conn.execute(
+        "INSERT INTO conversation_turn(project_id, conversation_id, request_id, question,"
+        " answer_json, status) VALUES (?, ?, ?, ?, ?, 'completed')",
+        (
+            pid,
+            "c-exec",
+            "r1",
+            "改 app",
+            _json.dumps(
+                {
+                    "text": "等待批准",
+                    "execution": {
+                        "task_id": "exec-live",
+                        "status": "planned",
+                        "plan": {"intent": "x", "files": [], "approach": "", "risks": []},
+                        "progress": [],
+                        "diff_summary": None,
+                        "change_card": None,
+                        "summary": "",
+                        "error": None,
+                    },
+                }
+            ),
+        ),
+    )
+    repository.conn.execute(
+        "INSERT INTO execution_task(id, project_id, question, plan_json, status, driver, result_json) "
+        "VALUES ('exec-live', ?, '改 app', '{}', 'merged', 'claude-code', '{\"summary\": \"done\"}')",
+        (pid,),
+    )
+    repository.conn.commit()
+    turn = repository.turn(pid, "c-exec", "r1")
+    assert turn["answer"]["execution"]["status"] == "merged"
+    assert turn["answer"]["execution"]["summary"] == "done"

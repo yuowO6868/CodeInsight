@@ -4,7 +4,7 @@ async function ready(page: Page) {
   await page.goto('/learn/sql-database')
   await expect(page.locator('.wb-center textarea')).toBeEnabled()
   await expect(page.locator('.learning-article [data-source-map]').first()).toBeVisible()
-  await expect.poll(() => page.locator('#workspace-materials').evaluate(e => e.getBoundingClientRect().width)).toBe(480)
+  await expect.poll(() => page.locator('#workspace-materials').evaluate(e => e.getBoundingClientRect().width)).toBe(420)
 }
 
 test.beforeEach(async ({ page, request }) => {
@@ -36,10 +36,10 @@ test('侧栏有中间过渡帧，快速反向开关保留阅读，拖动不滞�
     document.querySelector<HTMLButtonElement>('[data-material-toggle]')!.click()
   }))
   expect(middle.width).toBeGreaterThan(0)
-  expect(middle.width).toBeLessThan(480)
+  expect(middle.width).toBeLessThan(420)
   expect(middle.inert).toBe(true)
   await page.getByRole('button', { name: '打开材料', exact: true }).click()
-  await expect.poll(() => panel.evaluate(e => e.getBoundingClientRect().width)).toBe(480)
+  await expect.poll(() => panel.evaluate(e => e.getBoundingClientRect().width)).toBe(420)
   await expect.poll(() => scroll.evaluate(e => e.scrollTop)).toBe(450)
   await expect(page.locator('.wb-center textarea')).toHaveValue('动画不能清空这份草稿')
   const separator = page.getByRole('separator', { name: '调整右栏宽度', exact: true })
@@ -48,7 +48,7 @@ test('侧栏有中间过渡帧，快速反向开关保留阅读，拖动不滞�
   await page.mouse.move(box.x - 77, box.y + 160)
   await expect(page.locator('.wb-app')).toHaveAttribute('data-resizing', 'true')
   expect(await panel.evaluate(e => getComputedStyle(e).transitionDuration)).toBe('0s')
-  expect(await panel.evaluate(e => e.getBoundingClientRect().width)).toBe(560)
+  expect(await panel.evaluate(e => e.getBoundingClientRect().width)).toBe(500)
   await page.mouse.up()
   await expect(page.locator('.wb-app')).not.toHaveAttribute('data-resizing')
 })

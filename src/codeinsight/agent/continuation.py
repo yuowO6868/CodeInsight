@@ -4,7 +4,7 @@ from typing import Any
 
 from codeinsight.agent.context import ContextBudget, assemble, message_bytes
 
-_PROMPT = "从上一条回答末尾紧接着续写，完成原问题。保留原格式，不重复已写内容，不调用工具。"
+_PROMPT = "从上一条回答的末尾紧接着续写，完成原问题；沿用原有格式和语气，不重复已经写出的内容，不需要调用工具。"
 
 
 def continuation_messages(

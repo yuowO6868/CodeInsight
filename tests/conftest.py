@@ -42,3 +42,4 @@ def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "embedding_api_key", "test-dummy-key")
     monkeypatch.setattr(settings, "llm_base_url", "http://127.0.0.1:9/v1")
     monkeypatch.setattr(settings, "embedding_base_url", "http://127.0.0.1:9/v1")
+    monkeypatch.setattr(settings, "two_stage_enabled", False)

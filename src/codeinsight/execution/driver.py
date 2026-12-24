@@ -31,12 +31,18 @@ class ExecutionRequest:
 
 @dataclass(frozen=True)
 class ExecutionProgress:
-    """执行进度的一帧。kind 词汇：start/tool/message/done/error。"""
+    """执行进度的一帧。kind 词汇：start/tool/message/done/error。
+
+    `call_id` 是外部 agent 给一次工具调用的标识；驱动用它把同一调用的
+    多帧（例如 zcode 的 scheduled 参数帧 + started 空参帧）合并成一行。
+    进度持久化不写这个字段，前端也看不到它。
+    """
 
     kind: str
     detail: str = ""
     tool: str = ""
     file: str | None = None
+    call_id: str = ""
 
 
 @dataclass(frozen=True)

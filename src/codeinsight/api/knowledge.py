@@ -15,7 +15,6 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from codeinsight.agent.service import build_provider
 from codeinsight.api.errors import ApiFailure, not_found_concept
 from codeinsight.api.projects import connect_db, require_project
 from codeinsight.cognitive.concepts.assets import knowledge_directory
@@ -27,6 +26,7 @@ from codeinsight.cognitive.concepts.ontology import Concept, DetectionRules
 from codeinsight.cognitive.indexing.concepts_sync import refresh_project_concepts
 from codeinsight.cognitive.source_targets import attach_targets, begin_read
 from codeinsight.config import settings
+from codeinsight.llm.profiles import resolve_provider
 from codeinsight.models import ConceptDepth, ConceptInstance
 
 router = APIRouter(tags=["concepts"])
@@ -250,7 +250,7 @@ async def explain_concept(project_id: int, concept_id: str, body: ExplainBody) -
             provider = (
                 _PROVIDER_FACTORY()
                 if _PROVIDER_FACTORY is not None
-                else (build_provider() if settings.llm_api_key else None)
+                else resolve_provider(settings.data_dir, settings)
             )
         textbook = concept_context(concept_id) if depth == ConceptDepth.DEEP else None
         result = await explain(

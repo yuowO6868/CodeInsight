@@ -55,6 +55,10 @@ def get_overview(project_id: int) -> dict[str, Any]:
         ]
 
         # 核心模块（最多 20，契约 §3.5）：按模块内符号的调用出度排。
+        #
+        # 出/入度必须先按模块聚合一次再 JOIN。旧写法用两个相关子查询，
+        # 每个模块各扫一遍全部 edge（ai-companion 381 模块 × 2 × 4 万边 ≈ 57 秒）；
+        # 聚合后每个方向只扫一遍边，同一份数据约 0.15 秒。
         core_modules = [
             {
                 "qualname": r["qualname"],
@@ -68,16 +72,30 @@ def get_overview(project_id: int) -> dict[str, Any]:
             for r in conn.execute(
                 """
                 SELECT m.qualname, m.responsibility, m.docstring, m.is_core, f.path,
-                       (SELECT COUNT(*) FROM symbol s JOIN edge e ON e.src_symbol_id = s.id
-                          WHERE s.module_id = m.id AND e.kind = 'call') AS out_degree,
-                       (SELECT COUNT(*) FROM symbol s JOIN edge e ON e.dst_symbol_id = s.id
-                          WHERE s.module_id = m.id AND e.kind = 'call') AS in_degree
+                       COALESCE(outgoing.calls, 0) AS out_degree,
+                       COALESCE(incoming.calls, 0) AS in_degree
                 FROM module m JOIN file f ON f.id = m.file_id
+                LEFT JOIN (
+                    SELECT sm.id AS module_id, COUNT(*) AS calls
+                    FROM edge e
+                    JOIN symbol s ON s.id = e.src_symbol_id
+                    JOIN module sm ON sm.id = s.module_id
+                    WHERE e.kind = 'call' AND sm.project_id = ?
+                    GROUP BY sm.id
+                ) outgoing ON outgoing.module_id = m.id
+                LEFT JOIN (
+                    SELECT sm.id AS module_id, COUNT(*) AS calls
+                    FROM edge e
+                    JOIN symbol s ON s.id = e.dst_symbol_id
+                    JOIN module sm ON sm.id = s.module_id
+                    WHERE e.kind = 'call' AND sm.project_id = ?
+                    GROUP BY sm.id
+                ) incoming ON incoming.module_id = m.id
                 WHERE m.project_id = ?
                 ORDER BY out_degree DESC, in_degree DESC
                 LIMIT 20
                 """,
-                (project_id,),
+                (project_id, project_id, project_id),
             ).fetchall()
         ]
 

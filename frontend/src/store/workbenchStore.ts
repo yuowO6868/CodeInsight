@@ -4,13 +4,13 @@ import type { ReadingContext } from '../api/types'
 import type { WorkbenchStore, RightPanel } from './types'
 import { layoutStore } from './layoutStore'
 import { readLocal, writeLocal } from './persistence'
-import { viewStore } from './viewStore'
 import { hotState } from './hotState'
 
 export function panelKey(panel: RightPanel): string { return JSON.stringify(panel) }
 export function materialKey(panel: RightPanel): string {
   if (panel.mode === 'exploration') return `exploration:${panel.projectId}:${panel.conversationId}:${panel.requestId}:${panel.target.topic_id}:${panel.target.section_id}:${panel.target.version}`
   if (panel.mode === 'knowledge') return `knowledge:${panel.target.topic_id}:${panel.target.version}`
+  if (panel.mode === 'webpage') return `webpage:${panel.url}`
   if (panel.mode === 'file') return `file:${panel.path}:${panel.version ?? ''}${panel.indexEpoch === undefined ? '' : `:epoch:${panel.indexEpoch}`}:${panel.sourceKind ?? ''}:${panel.contentSha ?? ''}${panel.versionMissing ? ':missing' : ''}`
   if (panel.mode === 'symbol') return `symbol:${panel.qualname}:${panel.version ?? ''}`
   if (panel.mode === 'concept') return `concept:${panel.conceptId}`
@@ -19,12 +19,14 @@ export function materialKey(panel: RightPanel): string {
 export function materialTitle(panel: RightPanel): string {
   if (panel.mode === 'exploration') return `理解：${panel.target.section_title ?? panel.target.title}`
   if (panel.mode === 'knowledge') return panel.target.title
+  if (panel.mode === 'webpage') return panel.title || panel.url
   if (panel.mode === 'file') return panel.path.split('/').at(-1) || panel.path
   if (panel.mode === 'symbol') return panel.qualname.split('.').at(-1) || panel.qualname
   if (panel.mode === 'concept') return panel.conceptId
-  return panel.mode === 'knowledge-tree' ? '教材目录' : '回答来源'
+  return panel.mode === 'knowledge-tree' ? '知识库' : '回答来源'
 }
 const empty = () => ({
+  workspaceKey: null,
   selectedPath: null, expandedDirs: {}, expandedFiles: {}, treeFilter: '',
   rightPanel: { mode: 'evidence' } as RightPanel,
   history: [{ panel: { mode: 'evidence' } as RightPanel, path: null, reading: null }],
@@ -87,6 +89,7 @@ const workspace = hotState(import.meta.hot, 'workspace', () => {
       openMaterial: panel => navigate(panel, panel.mode === 'file' ? panel.path : get().selectedPath),
       openKnowledge: target => navigate({ mode: 'knowledge', target }),
       openKnowledgeTree: () => navigate({ mode: 'knowledge-tree' }),
+      openWebpage: input => navigate({ mode: 'webpage', ...input }),
       backToEvidence: () => navigate({ mode: 'evidence' }),
       openEvidence: messageId => { set({ newEvidence: false }); navigate({ mode: 'evidence', ...(messageId ? { messageId } : {}) }) },
       goBack: () => move(get().historyIndex - 1), goForward: () => move(get().historyIndex + 1),
@@ -130,27 +133,37 @@ const workspace = hotState(import.meta.hot, 'workspace', () => {
   })
   let workspaceKey: string | null = null
   let activation = 0
-  function suspendWorkbench() { workspaceKey = null; activation++; workbenchStore.getState().resetProject(); viewStore.getState().reset() }
+  const serialized = () => JSON.parse(JSON.stringify({ workbench: workbenchStore.getState() }))
+  const flushWorkbench = async () => {
+    if (!workspaceKey) return
+    await writeLocal(`workspace:${workspaceKey}`, serialized())
+  }
+  function suspendWorkbench() {
+    if (workspaceKey) void writeLocal(`workspace:${workspaceKey}`, serialized())
+    workspaceKey = null
+    activation++
+    workbenchStore.getState().resetProject()
+  }
   async function activateWorkbench(key: string) {
     const generation = ++activation
+    await flushWorkbench()
     workspaceKey = null
-    const snapshot = await readLocal<{ workbench: Partial<WorkbenchStore>; view: object }>(`workspace:${key}`)
-    if (generation !== activation) return
     workbenchStore.getState().resetProject()
-    viewStore.getState().reset()
+    const snapshot = await readLocal<{ workbench?: Partial<WorkbenchStore> }>(`workspace:${key}`)
+    if (generation !== activation) return
+    const base = workbenchStore.getState()
     if (snapshot?.workbench && Array.isArray(snapshot.workbench.tabs) && Array.isArray(snapshot.workbench.history)) {
-      workbenchStore.setState(snapshot.workbench)
-      viewStore.setState(snapshot.view)
+      workbenchStore.setState({ ...base, ...snapshot.workbench, workspaceKey: key })
+    } else {
+      workbenchStore.setState({ workspaceKey: key })
     }
     workspaceKey = key
   }
   function persistWorkspace() {
     if (!workspaceKey) return
-    const snapshot = JSON.parse(JSON.stringify({ workbench: workbenchStore.getState(), view: viewStore.getState() }))
-    void writeLocal(`workspace:${workspaceKey}`, snapshot)
+    void writeLocal(`workspace:${workspaceKey}`, serialized())
   }
   workbenchStore.subscribe(persistWorkspace)
-  viewStore.subscribe(persistWorkspace)
-  return { workbenchStore, suspendWorkbench, activateWorkbench }
+  return { workbenchStore, suspendWorkbench, activateWorkbench, flushWorkbench }
 })
-export const { workbenchStore, suspendWorkbench, activateWorkbench } = workspace
+export const { workbenchStore, suspendWorkbench, activateWorkbench, flushWorkbench } = workspace

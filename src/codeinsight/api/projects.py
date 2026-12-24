@@ -20,7 +20,7 @@ from codeinsight.api.errors import (
     not_found_project,
     not_found_symbol,
 )
-from codeinsight.api.indexing import start_indexing, validate_root_path
+from codeinsight.api.indexing import ref_head, start_indexing, validate_root_path
 from codeinsight.api.relocation import latest_index_error, rebuild_relocated_project
 from codeinsight.config import settings
 from codeinsight.storage.sqlite import db_path, ensure_schema, open_sqlite
@@ -293,36 +293,10 @@ def _project_status(conn: sqlite3.Connection, project_id: int, repo: dict[str, A
     # 比的必须是同一个 ref：项目可以按 --ref 索引（契约 §3.3），
     # 拿索引时的 ref 去比仓库 HEAD 是错的——索引 agent-v1、仓库在 main 上，
     # 两个 commit 永远不同，于是永远显示 stale，而索引其实是最新的。
-    head = _ref_head(repo["root_path"], repo.get("head_branch"))
+    head = ref_head(repo["root_path"], repo.get("head_branch"))
     if head and repo["head_commit"] and head != repo["head_commit"]:
         return "stale"
     return "ready"
-
-
-def _ref_head(root_path: str, ref: str | None) -> str | None:
-    """取被索引的那个 ref 的当前位置；取不到退回仓库 HEAD。
-
-    ref 为空（索引时没指定分支）时用 HEAD。
-    """
-    import subprocess
-
-    for target in (ref, "HEAD") if ref else ("HEAD",):
-        if not target:
-            continue
-        try:
-            out = subprocess.run(
-                ["git", "-C", root_path, "rev-parse", target],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=True,
-            )
-        except (subprocess.SubprocessError, OSError):
-            continue
-        commit = out.stdout.strip()
-        if commit:
-            return commit
-    return None
 
 
 # ─── GET /projects/{id}/files ─────────────────────────────────

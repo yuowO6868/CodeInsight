@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import subprocess
 import sys
@@ -32,11 +33,82 @@ class BrowserProvider:
             if m["role"] == "user"
         ):
             raise RuntimeError("浏览器测试中的 Provider 故障")
-        question = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+        def runtime_note(text: object) -> bool:
+            content = str(text)
+            return (
+                content.startswith("服务端阅读目标检查：")
+                or content.startswith("项目索引在本轮中已更新")
+                or content.startswith("本轮工具调用已结束，请结合当前对话")
+                or content.startswith("已有信息足够时直接回答，需要时再补充查阅。")
+            )
+
+        user_indices = [i for i, m in enumerate(messages) if m["role"] == "user"]
+        # 运行时会在工具轮次后追加指导性/检查性 user 消息；当前问题取最后一条非注入消息。
+        goal_index = next(
+            (i for i in reversed(user_indices) if not runtime_note(messages[i].get("content", ""))),
+            user_indices[-1] if user_indices else None,
+        )
+        question = messages[goal_index]["content"] if goal_index is not None else ""
         original_question = question.splitlines()[0]
-        recent = messages[
-            next(i for i in range(len(messages) - 1, -1, -1) if messages[i]["role"] == "user") :
-        ]
+        recent = messages[goal_index:] if goal_index is not None else []
+        if "__fixture_rich_stream__" in original_question:
+            chart = json.dumps(
+                {
+                    "type": "line",
+                    "title": "访问次数",
+                    "x": ["第 1 步", "第 2 步", "第 3 步"],
+                    "series": [{"name": "调用深度", "data": [1, 2, 3]}],
+                },
+                ensure_ascii=False,
+            )
+            svg = (
+                '<svg viewBox="0 0 320 96">'
+                '<rect x="8" y="18" width="88" height="44" rx="8" fill="#e0f2fe" stroke="#0369a1"/>'
+                '<text x="52" y="45" text-anchor="middle" font-size="13">访问 A</text>'
+                '<path d="M96 40 H128" stroke="#0369a1" stroke-width="2"/>'
+                '<rect x="128" y="18" width="88" height="44" rx="8" fill="#e0f2fe" stroke="#0369a1"/>'
+                '<text x="172" y="45" text-anchor="middle" font-size="13">访问 B</text>'
+                "</svg>"
+            )
+            steps = json.dumps(
+                {
+                    "component": "steps",
+                    "props": {
+                        "title": "DFS 执行过程",
+                        "steps": [
+                            {"title": "访问 A", "detail": "打印 A，然后进入第一个邻居 B。"},
+                            {"title": "访问 B", "detail": "打印 B，继续沿分支向下。"},
+                        ],
+                    },
+                },
+                ensure_ascii=False,
+            )
+            suggestion = json.dumps(
+                {
+                    "items": [
+                        {
+                            "label": "比较 BFS 的遍历顺序",
+                            "question": "比较 DFS 和 BFS 的遍历顺序有什么不同？",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+            yield StreamChunk(text="## 流式富内容演示\n\n下面按块生成 Markdown、公式 $\\text{depth} \\le V$、图表、SVG 与交互步骤。\n\n")
+            await asyncio.sleep(0.8)
+            yield StreamChunk(text="```chart\n" + chart[: len(chart) // 2])
+            await asyncio.sleep(1.2)
+            yield StreamChunk(text=chart[len(chart) // 2 :] + "\n```\n\n")
+            await asyncio.sleep(0.8)
+            yield StreamChunk(text="```svg\n" + svg + "\n```\n\n")
+            await asyncio.sleep(0.8)
+            yield StreamChunk(text="```interactive\n" + steps + "\n```")
+            await asyncio.sleep(3.0)
+            yield StreamChunk(
+                text="\n\n流式正文继续到达。\n\n```suggestion\n" + suggestion + "\n```\n",
+                finish_reason="stop",
+            )
+            return
         if "__fixture_workspace__" in original_question:
             if not any(message["role"] == "tool" for message in recent):
                 yield StreamChunk(
@@ -174,7 +246,9 @@ class BrowserProvider:
             return
         if "__fixture_review_code__" in original_question or original_question == "听不懂":
             read = any(m["role"] == "tool" for m in recent)
-            if not read and "__fixture_review_code__" in original_question:
+            if not read and (
+                "__fixture_review_code__" in original_question or original_question == "听不懂"
+            ):
                 yield StreamChunk(
                     tool_calls=[
                         ToolCall(
@@ -321,6 +395,7 @@ def main() -> None:
         settings.data_dir = base / "data"
         settings.embedding_api_key = ""
         settings.llm_api_key = ""
+        settings.two_stage_enabled = False
         for name in ("example-main", "example-other"):
             root = base / name
             root.mkdir()

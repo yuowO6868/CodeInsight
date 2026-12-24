@@ -22,7 +22,7 @@ export function projectStatusView(status: string): StatusView {
       return {
         label: '索引已过期',
         tone: 'warning',
-        title: '代码已前移到新 commit，当前索引停在旧版本；重新导入可刷新',
+        title: '代码已前进到新 commit，索引停在旧版本；后台会自动更新，也可重新导入立即刷新',
       }
     default:
       return { label: '', tone: 'none', title: '' }

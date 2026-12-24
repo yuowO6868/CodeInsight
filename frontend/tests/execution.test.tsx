@@ -150,6 +150,12 @@ describe('ExecutionCard 三态渲染', () => {
     expect(html).not.toContain('个下游符号')
   })
 
+  it('review：展示自动合入降级原因（auto_merge_note）', () => {
+    const html = cardOf(metaOf('review', { auto_merge_note: '实际改动超出批准的计划文件范围：app.py' }))
+    expect(html).toContain('未自动合入')
+    expect(html).toContain('超出批准的计划文件范围')
+  })
+
   it('终态 failed：错误可见', () => {
     const html = cardOf(metaOf('failed', { error: 'claude 未能完成：error_max_turns' }))
     expect(html).toContain('执行失败')

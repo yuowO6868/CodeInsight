@@ -1,7 +1,13 @@
 """Claude Code 驱动器：以无头子进程执行任务（请求 0018 / ADR 0035）。
 
 调用形态：`claude -p <prompt> --output-format stream-json --verbose
---permission-mode acceptEdits`，cwd 指向**隔离 worktree**。
+--permission-mode bypassPermissions`，cwd 指向**隔离 worktree**。
+
+权限用 bypassPermissions 而不是 acceptEdits：无头模式下没人应答权限确认，
+acceptEdits 会让 Bash（pytest/node）和 git commit 全部被拦，执行 agent
+无法自验改动，只能盲交。安全性由外层保证——执行只发生在隔离 worktree，
+改动要过用户的批准与验收两道审批才会合入主分支；驱动器另用
+`--disallowedTools` 拦住 push 类越界命令（请求 0033）。
 
 两个刻意的结构决定：
 
@@ -83,7 +89,7 @@ def _result_to_outcome(result_obj: dict | None) -> tuple[bool, str, str | None]:
     summary = str(result_obj.get("result") or "").strip()
     if subtype == "success":
         return True, summary, None
-    return False, summary, f"claude 未能完成：{subtype or "unknown"}"
+    return False, summary, f"claude 未能完成：{subtype or 'unknown'}"
 
 
 class ClaudeCodeDriver:
@@ -94,21 +100,27 @@ class ClaudeCodeDriver:
     def __init__(self, command: str = "claude") -> None:
         self.command = command
 
+    def _argv(self, prompt: str) -> list[str]:
+        return [
+            self.command,
+            "-p",
+            prompt,
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--permission-mode",
+            "bypassPermissions",
+            # 无头执行放开了命令权限，但 push 是外层红线的例外：显式禁用。
+            "--disallowedTools",
+            "Bash(git push:*)",
+        ]
+
     async def execute(
         self,
         request: ExecutionRequest,
         emit: Callable[[ExecutionProgress], None] | None = None,
     ) -> ExecutionResult:
-        argv = [
-            self.command,
-            "-p",
-            request.prompt,
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--permission-mode",
-            "acceptEdits",
-        ]
+        argv = self._argv(request.prompt)
         flags = _CREATE_NO_WINDOW
         started = time.monotonic()
         try:

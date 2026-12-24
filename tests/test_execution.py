@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
-from codeinsight.execution import worktree
+from codeinsight.execution import orchestrator, worktree
 from codeinsight.execution.claude_code import (
     ClaudeCodeDriver,
     _result_to_outcome,
@@ -190,3 +191,158 @@ def test_driver_from_settings_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "executor", "claude-code")
     driver = driver_from_settings()
     assert isinstance(driver, ClaudeCodeDriver)
+
+
+# ─── 计划内自动合入 ───────────────────────────────────────────
+
+
+@pytest.fixture
+def execution_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    """迷你已索引 git 仓 + 隔离数据目录，供自动合入流程走真实 git 闭环。"""
+    from codeinsight.cognitive.indexing import index_project
+    from codeinsight.config import settings
+    from codeinsight.storage.sqlite import db_path, ensure_schema, open_sqlite
+
+    data = tmp_path / "data"
+    monkeypatch.setattr(settings, "data_dir", data)
+    monkeypatch.setattr(settings, "executor_auto_merge", True)
+    ensure_schema(db_path(data))
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("print('v1')\n", encoding="utf-8")
+    for args in (
+        ("init", "-q"),
+        ("config", "user.email", "t@t"),
+        ("config", "user.name", "t"),
+        ("add", "-A"),
+        ("commit", "-qm", "init"),
+    ):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+    index_project(db_path(data), root=repo, name="mini")
+    conn = open_sqlite(db_path(data), row_factory=True)
+    try:
+        pid = int(conn.execute("SELECT id FROM project WHERE name = 'mini'").fetchone()["id"])
+    finally:
+        conn.close()
+    return {"repo": repo, "project_id": pid}
+
+
+def _wait_until(cond, timeout: float = 20.0, interval: float = 0.1) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if cond():
+            return
+        time.sleep(interval)
+    raise AssertionError("等待条件超时")
+
+
+def _approve_execution(
+    env: dict, plan_files: list[str], monkeypatch: pytest.MonkeyPatch
+) -> tuple[int, str]:
+    from fake_driver import FakeDriver
+
+    monkeypatch.setattr(orchestrator, "driver_from_settings", lambda: FakeDriver(ok=True))
+    pid = env["project_id"]
+    row = orchestrator.create_execution(
+        pid, "改 app", {"intent": "x", "files": plan_files, "approach": "", "risks": []}, None
+    )
+    orchestrator.transition(pid, row["id"], "approve")
+    return pid, row["id"]
+
+
+def _note(pid: int, tid: str) -> str:
+    public = orchestrator.execution_public(orchestrator.get_execution(pid, tid))
+    return public.get("auto_merge_note") or ""
+
+
+def test_normalize_plan_path_handles_prefix_separator_and_case() -> None:
+    assert orchestrator.normalize_plan_path("./src\\A.py") == "src/a.py"
+    assert orchestrator.normalize_plan_path(".\\app.py") == "app.py"
+    assert orchestrator.normalize_plan_path(" APP.PY ") == "app.py"
+
+
+def test_auto_merge_within_plan_files(
+    execution_env: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, tid = _approve_execution(execution_env, ["./app.py"], monkeypatch)
+    _wait_until(lambda: orchestrator.get_execution(pid, tid)["status"] == "merged")
+    done = orchestrator.get_execution(pid, tid)
+    assert orchestrator.execution_public(done)["auto_merge_note"] is None
+    assert (execution_env["repo"] / "app.py").read_text(encoding="utf-8") == "print('v2 done')\n"
+    # 等后台学习卡收尾清理完，避免测试结束后残留后台任务
+    _wait_until(
+        lambda: not Path(orchestrator.get_execution(pid, tid)["worktree_path"]).exists(),
+        timeout=60,
+    )
+
+
+def test_auto_merge_skips_when_changes_outside_plan(
+    execution_env: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, tid = _approve_execution(execution_env, ["other.py"], monkeypatch)
+    _wait_until(lambda: bool(_note(pid, tid)))
+    done = orchestrator.get_execution(pid, tid)
+    assert done["status"] == "review"
+    note = _note(pid, tid)
+    assert "超出" in note and "app.py" in note
+    assert (execution_env["repo"] / "app.py").read_text(encoding="utf-8") == "print('v1')\n"
+
+
+def test_auto_merge_falls_back_to_review_when_workspace_dirty(
+    execution_env: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (execution_env["repo"] / "draft.txt").write_text("wip\n", encoding="utf-8")
+    pid, tid = _approve_execution(execution_env, ["app.py"], monkeypatch)
+    _wait_until(lambda: bool(_note(pid, tid)))
+    done = orchestrator.get_execution(pid, tid)
+    assert done["status"] == "review"
+    note = _note(pid, tid)
+    assert "自动合入失败" in note and "未提交" in note
+    assert (execution_env["repo"] / "app.py").read_text(encoding="utf-8") == "print('v1')\n"
+
+
+def test_auto_merge_disabled_keeps_manual_review_flow(
+    execution_env: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from codeinsight.config import settings
+
+    monkeypatch.setattr(settings, "executor_auto_merge", False)
+    pid, tid = _approve_execution(execution_env, ["app.py"], monkeypatch)
+    _wait_until(lambda: orchestrator.get_execution(pid, tid)["status"] == "review")
+    done = orchestrator.get_execution(pid, tid)
+    assert done["status"] == "review"
+    assert _note(pid, tid) == ""
+    assert (execution_env["repo"] / "app.py").read_text(encoding="utf-8") == "print('v1')\n"
+
+    merged = orchestrator.transition(pid, tid, "merge")
+    assert merged["status"] == "merged"
+    assert (execution_env["repo"] / "app.py").read_text(encoding="utf-8") == "print('v2 done')\n"
+    _wait_until(
+        lambda: not Path(orchestrator.get_execution(pid, tid)["worktree_path"]).exists(),
+        timeout=60,
+    )
+
+
+# ─── 权限与诊断（请求 0033）───────────────────────────────────
+
+
+def test_claude_driver_argv_allows_commands_but_blocks_push() -> None:
+    """无头执行必须能跑测试与提交：bypassPermissions + 禁用 push。"""
+    driver = ClaudeCodeDriver(command="claude")
+    argv = driver._argv("修 bug")
+    assert argv[:2] == ["claude", "-p"]
+    assert "bypassPermissions" in argv and "acceptEdits" not in argv
+    assert "--disallowedTools" in argv
+    assert "Bash(git push:*)" in argv
+
+
+def test_dirty_paths_lists_tracked_and_untracked_entries(user_repo: Path) -> None:
+    assert worktree.dirty_paths(user_repo) == []
+    (user_repo / "draft.txt").write_text("wip\n", encoding="utf-8")
+    (user_repo / "app.py").write_text("print('changed')\n", encoding="utf-8")
+    entries = worktree.dirty_paths(user_repo)
+    joined = " ".join(entries)
+    assert "draft.txt" in joined and "app.py" in joined
+    assert worktree.repo_is_clean(user_repo) is False

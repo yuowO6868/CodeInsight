@@ -12,7 +12,6 @@ from typing import Any
 
 from codeinsight.agent.tool import ToolContext, ToolResult
 from codeinsight.agent.tools import BaseTool
-from codeinsight.cognitive.concepts.builtin import concept_context
 from codeinsight.cognitive.concepts.explain import explain
 from codeinsight.cognitive.concepts.learning_models import Relation
 from codeinsight.cognitive.indexing.concepts_sync import load_project_concepts
@@ -47,10 +46,7 @@ def _to_instance(row: Any) -> ConceptInstance:
 
 class ListConceptsTool(BaseTool):
     name = "list_concepts"
-    description = (
-        "列出本项目识别到的技术概念，可按关键词过滤。"
-        "回答「这个项目用了哪些技术/设计」或想看概念清单时用。"
-    )
+    description = "列出本项目识别到的技术概念，可按关键词过滤。"
     parameters = {
         "type": "object",
         "properties": {
@@ -118,9 +114,8 @@ class ListConceptsTool(BaseTool):
 class ExplainConceptTool(BaseTool):
     name = "explain_concept"
     description = (
-        "三级深度解释一个技术概念：quick=一句话（不调模型）、"
-        "project=结合本项目的实例与调用关系、deep=原理与设计取舍。"
-        "用户问「X 是什么 / 为什么这么设计」时用。"
+        "获取一个技术概念的本体要点和本项目实例/调用关系（不额外调用模型）："
+        "quick=一句话定义，project=定义与项目落点，deep=再补充原理、设计取舍与替代方式。"
     )
     parameters = {
         "type": "object",
@@ -163,26 +158,45 @@ class ExplainConceptTool(BaseTool):
         instances = [_to_instance(row) for row in rows]
         relations = self._relations({item.qualname for item in instances if item.qualname})
 
-        textbook = concept_context(concept_id) if depth == ConceptDepth.DEEP else None
+        # 概念工具不再发起额外模型调用：确定性给出本体要点 + 项目实例，
+        # 由主模型自行组织讲解。deep 仅补足原理/取舍/替代方式字段。
         explanation = await explain(
             concept,
             instances=instances,
             relations=relations,
-            depth=depth,
-            provider=self.services.provider,
-            knowledge_content=textbook.content if textbook else "",
-            knowledge_sources=[hit.target.href for hit in textbook.references] if textbook else (),
+            depth=ConceptDepth.PROJECT if depth != ConceptDepth.QUICK else ConceptDepth.QUICK,
         )
-
-        lines = [f"## {concept.name}（{concept.category}）", explanation.summary]
-        if explanation.facts:
+        concept_brief = {
+            "id": concept.id,
+            "name": concept.name,
+            "category": concept.category,
+            "summary": concept.summary,
+            "principles": concept.principles,
+            "tradeoffs": concept.tradeoffs,
+            "alternatives": concept.alternatives,
+        }
+        lines = [f"## {concept.name}（{concept.category}）", concept.summary]
+        if depth == ConceptDepth.DEEP:
+            lines.extend(
+                [
+                    "",
+                    "本体要点：",
+                    concept.principles or concept.summary,
+                ]
+            )
+            if concept.tradeoffs:
+                lines.append("设计取舍：" + concept.tradeoffs)
+            if concept.alternatives:
+                lines.append("替代方式：" + concept.alternatives)
+        if depth != ConceptDepth.QUICK:
             lines.append("\n项目位置与索引记录：")
-            lines.extend(f"- {item['text']}" for item in explanation.facts)
-        if explanation.inferences:
-            lines.append("\n相关解读与不确定关联：")
-            lines.extend(f"- {item['text']}" for item in explanation.inferences)
-        if explanation.error:
-            lines.append(f"\n（{explanation.error}）")
+            if explanation.facts:
+                lines.extend(f"- {item['text']}" for item in explanation.facts)
+            else:
+                lines.append("- 本项目暂未检测到该概念的可用实例；这不等于项目没有采用。")
+            if explanation.inferences:
+                lines.append("\n不确定的关联（需核对）：")
+                lines.extend(f"- {item['text']}" for item in explanation.inferences)
 
         citations = [
             Citation(
@@ -199,6 +213,7 @@ class ExplainConceptTool(BaseTool):
             "\n".join(lines),
             data={
                 **asdict(explanation),
+                "concept": concept_brief,
                 "items": [asdict(item) for item in instances],
                 "citations": self.citations(citations),
             },
@@ -239,10 +254,7 @@ class ExplainConceptTool(BaseTool):
 
 class FindConceptInstancesTool(BaseTool):
     name = "find_concept_instances"
-    description = (
-        "列出某个概念在本项目里的具体落点（file:line 与检测证据）。"
-        "用户问「这个项目哪里用了 X」时用。"
-    )
+    description = "列出某个概念在本项目里的具体落点（file:line 与检测证据）。"
     parameters = {
         "type": "object",
         "properties": {

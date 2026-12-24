@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { useStore } from 'zustand'
-import { layoutStore } from '../../store/layoutStore'
+import { LEFT_DEFAULT, RIGHT_DEFAULT, layoutStore } from '../../store/layoutStore'
 
 interface Drag {
   x: number
@@ -38,14 +38,14 @@ export default function SplitHandle({ side, overlay = false }: {
     title={visible ? '拖向边缘收起，向内拖动调宽；双击恢复默认宽度' : '向内拖动展开；按 Enter 恢复'}
     onDoubleClick={() => {
       restore()
-      layoutStore.getState().resize(side, side === 'left' ? 256 : 480)
+      layoutStore.getState().resize(side, side === 'left' ? LEFT_DEFAULT : RIGHT_DEFAULT)
     }}
     onKeyDown={event => {
       const inward = side === 'left' ? 'ArrowRight' : 'ArrowLeft'
       const outward = side === 'left' ? 'ArrowLeft' : 'ArrowRight'
       if (event.key === 'Enter' && !visible) {
         event.preventDefault(); restore()
-      } else if (event.key === 'Home' || (event.key === outward && width <= (side === 'left' ? 220 : 360))) {
+      } else if (event.key === 'Home' || (event.key === outward && width <= (side === 'left' ? 248 : 340))) {
         event.preventDefault(); layoutStore.getState().dragSidebar(side, 0, false)
       } else if (event.key === inward || event.key === outward) {
         event.preventDefault()

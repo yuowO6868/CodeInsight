@@ -19,7 +19,7 @@ BUSY_TIMEOUT_MS = 5_000
 
 _SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 8
 """schema 版本号，写进 `PRAGMA user_version`。
 
 改 `schema.sql` 的表结构时**必须**把这里 +1 并补一条迁移，
@@ -31,6 +31,17 @@ SCHEMA_VERSION = 6
 # 键是**旧版本号**，值是升级到该键+1 的步骤序列。
 # 迁移是**原地**的，不删库、不重建——用户的索引数据不能因为 schema 演进而丢。
 MIGRATIONS: dict[int, tuple[str, ...]] = {
+    7: (
+        # 旧认知记录无法区分是用户主动行为还是自动推荐/画图追问产生：保留可查看、可删除，
+        # 标记 legacy_unverified 并降权，避免继续被自动召回为可靠画像。
+        "UPDATE user_cognition SET "
+        "metadata_json = json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, "
+        "'$.legacy_unverified', json('true')), weight = weight * 0.5 "
+        "WHERE category IN ('explored_tech','learning_history','obstacle','preference','explored_project','expression_request','reading_history') "
+        "AND (NOT json_valid(metadata_json) OR json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.source') IS NULL) "
+        "AND json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.legacy_unverified') IS NULL",
+    ),
+    6: (),  # 知识库资产与认知表由 apply_schema 原地创建。
     5: (),  # 执行表由 apply_schema 创建；执行分支历史库另补探索列（请求 0017）。
     4: (),  # 身份高水位表由 apply_schema 原地创建，不重建项目或索引。
     3: ("ALTER TABLE conversation ADD COLUMN exploration_json TEXT NOT NULL DEFAULT '{}'",),

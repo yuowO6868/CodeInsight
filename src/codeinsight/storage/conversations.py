@@ -139,6 +139,19 @@ class ConversationRepository:
         self.conn.commit()
         return self.get(project_id, cid)
 
+    def delete(self, project_id: int, cid: str) -> None:
+        """删除会话及其全部回合；运行中的会话必须先停止/中断。"""
+        self.get(project_id, cid)
+        running = self.conn.execute(
+            "SELECT 1 FROM conversation_turn WHERE project_id=? AND conversation_id=? "
+            "AND status='running' LIMIT 1",
+            (project_id, cid),
+        ).fetchone()
+        if running is not None:
+            raise ValueError("running")
+        self.conn.execute("DELETE FROM conversation WHERE project_id=? AND id=?", (project_id, cid))
+        self.conn.commit()
+
     def turn(self, project_id: int, cid: str, request_id: str) -> dict[str, Any] | None:
         """精确读取幂等请求；不存在返回 None，不猜测其他会话。"""
         row = self.conn.execute(
@@ -147,10 +160,22 @@ class ConversationRepository:
         ).fetchone()
         return self._turn(dict(row)) if row else None
 
-    @staticmethod
-    def _turn(row: dict[str, Any]) -> dict[str, Any]:
+    def _turn(self, row: dict[str, Any]) -> dict[str, Any]:
         row["answer"] = json.loads(row.pop("answer_json"))
         row["reading_context"] = json.loads(row.pop("reading_json") or "null")
+        answer = row["answer"]
+        execution = answer.get("execution") if isinstance(answer, dict) else None
+        task_id = execution.get("task_id") if isinstance(execution, dict) else None
+        if task_id and row.get("project_id") is not None:
+            # 执行状态以 execution_task 为准：历史回合保存的只是创建时快照。
+            live = self.conn.execute(
+                "SELECT * FROM execution_task WHERE id = ? AND project_id = ?",
+                (task_id, row["project_id"]),
+            ).fetchone()
+            if live is not None:
+                from codeinsight.execution.orchestrator import execution_public
+
+                answer["execution"] = execution_public(dict(live))
         return row
 
     def turns(self, project_id: int, cid: str, cursor: int, limit: int) -> dict[str, Any]:
@@ -210,6 +235,13 @@ class ConversationRepository:
         elif kind == "delta":
             answer["text"] = answer.get("text", "") + data["text"]
             answer["raw_text"] = answer.get("raw_text", "") + data["text"]
+        elif kind == "commentary":
+            chunk = str(data.get("text") or "")
+            if chunk:
+                text = str(answer.get("text") or "")
+                if text.endswith(chunk):
+                    answer["text"] = text[: -len(chunk)]
+                answer.setdefault("commentary", []).append(chunk)
         elif kind == "answer":
             answer.update(data)
         elif kind == "error":
@@ -325,6 +357,55 @@ class ConversationRepository:
         self.conn.commit()
 
 
+def _execution_note(conn: sqlite3.Connection, project_id: int, answer: dict[str, Any]) -> str:
+    """把执行任务的最终事实附在历史回合后，供后续追问时模型了解执行结果。
+
+    回合正文保存的是计划阶段的回答（"等待批准"）；不补这一段，模型上下文里
+    永远停在 planned，会重新查代码去猜有没有合入（请求 0033）。
+    """
+    execution = answer.get("execution") if isinstance(answer, dict) else None
+    task_id = execution.get("task_id") if isinstance(execution, dict) else None
+    if not task_id:
+        return ""
+    row = conn.execute(
+        "SELECT status, result_json FROM execution_task WHERE id=? AND project_id=?",
+        (str(task_id), project_id),
+    ).fetchone()
+    if row is not None:
+        status = str(row[0])
+        try:
+            result = json.loads(row[1] or "{}")
+        except json.JSONDecodeError:
+            result = {}
+    else:
+        status = str(execution.get("status") or "")
+        result = {}
+    parts = [f"执行任务 {task_id} 当前状态：{status}"]
+    diff = result.get("diff_summary")
+    if isinstance(diff, dict) and diff.get("files_changed") is not None:
+        parts.append(
+            f"改动 {diff.get('files_changed')} 个文件"
+            f"（+{diff.get('insertions', 0)}/−{diff.get('deletions', 0)}）"
+        )
+    if status == "merged":
+        parts.append("已合入当前分支")
+    note = result.get("auto_merge_note")
+    if note:
+        parts.append(f"自动合入说明：{note}")
+    error = result.get("error") or result.get("change_card_error")
+    if error:
+        parts.append(f"错误：{error}")
+    card = result.get("change_card")
+    facts = card.get("facts") if isinstance(card, dict) else None
+    if isinstance(facts, list) and facts:
+        heads = "；".join(
+            str(item.get("text") or "") for item in facts[:3] if isinstance(item, dict)
+        )
+        if heads:
+            parts.append(f"学习卡要点：{heads}")
+    return "\n[执行任务事实：" + "；".join(parts) + "]"
+
+
 class PersistentConversationStore:
     """运行时兼容存储；历史来自已完成的投影，焦点独立持久化。"""
 
@@ -353,9 +434,12 @@ class PersistentConversationStore:
                 (v and v.get("index_epoch") != current[1])
                 or v.get("head_commit", answer.get("source_head_commit")) != current[0]
             )
-            return (
-                "[历史解释来自旧索引，只作对话来路，当前代码须重新取证]\n" if stale else ""
+            text = (
+                "[上一轮解释基于旧索引，这里只作对话背景；当前代码实现以本回合重新取证为准]\n"
+                if stale
+                else ""
             ) + answer.get("text", "")
+            return text + _execution_note(self.conn, int(pid), answer)
 
         return [
             message
@@ -381,7 +465,8 @@ class PersistentConversationStore:
             "stale": state.get("stale", False),
         }
         prefix = (
-            "服务端探索脉络：以下仅为本会话已展示内容，不代表用户掌握；旧版本不得当作当前事实。\n"
+            "服务端探索脉络：以下是本会话已经展示过的探索线索，只作背景参考，不代表用户掌握；"
+            "旧版本内容以当前项目证据为准。\n"
         )
         while payload["items"] and len((prefix + encode(payload)).encode()) > 4096:
             payload["items"].pop(0)

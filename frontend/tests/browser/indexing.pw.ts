@@ -55,7 +55,7 @@ test('提交有反馈，后台索引可刷新恢复，状态检查断线不重�
     await expect(notice(page)).toContainText(`正在为 ${project.name} 建立索引`)
     await expect(input(page)).toBeEnabled()
     await input(page).fill('索引等待期间保留的草稿')
-    await page.getByRole('navigation', { name: '左栏内容' }).getByRole('button', { name: '文件', exact: true }).click()
+    await page.getByRole('navigation', { name: '工作台视图' }).getByRole('button', { name: '文件', exact: true }).click()
     await expect(page.getByLabel('正在准备项目文件')).toBeVisible()
     await expect(page.getByText('没有匹配的文件。', { exact: true })).toHaveCount(0)
     await expect(notice(page)).toContainText('已等待')
@@ -69,7 +69,7 @@ test('提交有反馈，后台索引可刷新恢复，状态检查断线不重�
     expect(state.posts).toBe(1)
     state.phase = 'offline'
     await expect(notice(page)).toContainText('状态暂不可读')
-    await expect(page.locator('.sidebar-project-select')).not.toContainText('索引中')
+    await expect(notice(page)).toBeVisible()
     expect(state.posts).toBe(1)
     state.phase = 'ready'
     // 网络恢复后由原检查自动继续，不依赖用户再点一次，也不重复导入。
@@ -79,7 +79,7 @@ test('提交有反馈，后台索引可刷新恢复，状态检查断线不重�
     await notice(page).getByRole('button', { name: '查看文件' }).click()
     await expect(page.locator('#workspace-left')).toBeVisible()
     await expect.poll(() => page.locator('#workspace-left').evaluate(element => element.getAnimations().filter(animation => animation.playState === 'running').length)).toBe(0)
-    await expect(page.getByRole('navigation', { name: '左栏内容' }).getByRole('button', { name: '文件', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('navigation', { name: '工作台视图' }).getByRole('button', { name: '文件', exact: true })).toHaveAttribute('aria-current', 'page')
     await expect(input(page)).toHaveValue('索引等待期间保留的草稿')
     await page.screenshot({ path: resolve('..', '.ci/browser/project-indexed.png') })
     await notice(page).getByRole('button', { name: '关闭索引提示' }).click()
@@ -106,8 +106,7 @@ test('切到其他项目后，后台完成不抢走草稿或当前项目', async
   await submit(page)
   await expect(notice(page)).toContainText('建立索引')
   await expect(input(page)).toBeEnabled()
-  await page.getByRole('button', { name: '选择项目', exact: true }).click()
-  await page.getByRole('option').filter({ hasText: 'example-main' }).click()
+  await page.getByRole('button', { name: 'example-main', exact: true }).click()
   await expect(input(page)).toBeEnabled()
   await input(page).fill('另一个项目的草稿')
   state.phase = 'ready'

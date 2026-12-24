@@ -5,7 +5,7 @@ export function resolveLearningLink(
   targets: readonly LearningTarget[],
   streaming = false,
 ) {
-  if (streaming || !href || !/^\/learn\/[a-z][a-z0-9-]*(?:#[a-z][a-z0-9-]*)?$/.test(href))
+  if (streaming || !href || !/^\/learn\/[A-Za-z0-9_-]+(?:#[A-Za-z0-9_-]+)?$/.test(href))
     return null
   return targets.find((target) => target.href === href) ?? null
 }

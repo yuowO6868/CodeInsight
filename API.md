@@ -780,6 +780,8 @@ Git 仓库根目录。保留项目 ID、名称和会话；轮询本接口观察�
 | `project_id` | `int` | ✅ | |
 | `question` | `string` | ✅ | |
 | `conversation_id` | `string` | ❌ | 缺省 = 新会话；带同一个值 = **连续追问** |
+| `web_enabled` | `bool` | ❌ | 输入区联网开关；缺省按本机联网设置，`false` 时本次不注册联网工具 |
+| `dev_mode` | `bool` | ❌ | 输入区开发模式开关；`true` 时本轮强制生成待批准的执行任务（§16.2），执行器不可用时说明限制、不创建任务 |
 
 **响应**：
 
@@ -1306,8 +1308,12 @@ answer 不带 `execution` 字段——不报错不白屏。
 ```
 
 - `status`：`planned → executing → review → merged`；拒绝/放弃/失败为终态
-  `rejected / aborted / failed`。
+  `rejected / aborted / failed`。`auto_merge_note` 可选：执行完成进入 review 后未能自动合入的原因
+  （计划未列文件、改动越界、工作区不干净或合入失败），此时仍停在 review 等待人工确认。
 - 识别误判：前端提供"转为普通问答"（原问题重发，不带执行语义）。
+- 输入区提供手动"开发"开关（`dev_mode`）：开启后本轮不依赖措辞命中，强制以开发任务处理——
+  模型未调用 `propose_execution` 时，服务端用原问题与已读证据中的文件路径兜底创建 `planned`
+  任务；执行器不可用或非 git 仓库时不创建任务，正文说明限制。结果形状仍是既有 `answer.execution`。
 
 ### 16.3 端点
 
