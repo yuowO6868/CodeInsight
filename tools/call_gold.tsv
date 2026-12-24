@@ -1,0 +1,46 @@
+repo	path	line	name	category	target	reason
+ACT	detr/models/transformer.py	39	self._reset_parameters	Internal	detr.models.transformer.Transformer._reset_parameters	同一类第44行定义；构造器中的 self 指当前实例。
+ACT	utils.py	18	self.__getitem__	Internal	utils.EpisodicDataset.__getitem__	同类第23行定义，直接传索引0。
+ACT	detr/models/position_encoding.py	63	self.reset_parameters	Internal	detr.models.position_encoding.PositionEmbeddingLearned.reset_parameters	同类第65行定义，无前导下划线。
+ACT	policy.py	28	kl_divergence	Internal	policy.kl_divergence	本模块第71行定义；裸名称按模块查找。
+ACT	imitate_episodes.py	365	forward_pass	Internal	imitate_episodes.forward_pass	训练循环直接引用第316行模块函数。
+ACT	detr/models/__init__.py	6	build_vae	Internal	detr.models.detr_vae.build	第2行相对导入将 detr_vae.py 第229行的 build 改名。
+ACT	detr/util/misc.py	224	data_time.update	Internal	detr.util.misc.SmoothedValue.update	第201行创建 SmoothedValue，第40行定义 update，区别于第164行。
+ACT	detr/util/misc.py	226	iter_time.update	Internal	detr.util.misc.SmoothedValue.update	第200行构造计时对象，第40行定义对应方法。
+ACT	detr/util/misc.py	258	_run	Internal	detr.util.misc.get_sha._run	get_sha 内第252行定义局部函数，遮蔽模块同名项。
+ACT	detr/util/misc.py	74	max	Builtin	builtins.max	第73行的 max 是属性，裸名称不会自动从类字典查找。
+ACT	detr/util/misc.py	111	max	Builtin	builtins.max	对 size_list 求最大值，函数和模块中无同名绑定。
+ACT	detr/util/misc.py	280	max	Builtin	builtins.max	比较两个数，未导入或赋值 max，不能连到 SmoothedValue 属性。
+ACT	detr/util/misc.py	437	max	Builtin	builtins.max	accuracy 中对 topk 求最大值，裸名无局部或模块绑定。
+ACT	detr/util/misc.py	60	list	Builtin	builtins.list	把 deque 转成列表，裸名无局部或模块绑定。
+ACT	detr/util/misc.py	198	time.time	Stdlib	time.time	模块顶部 import time，调用标准库时钟。
+ACT	detr/util/misc.py	127	pickle.loads	Stdlib	pickle.loads	顶部 import pickle，loads 属于该标准库模块。
+ACT	utils.py	27	os.path.join	Stdlib	os.path.join	第3行导入 os，使用其 path 属性拼接路径。
+ACT	utils.py	141	np.array	External	numpy.array	第1行 import numpy as np，numpy 为第三方包。
+ACT	detr/util/misc.py	51	torch.tensor	External	torch.tensor	顶部导入第三方 torch，调用 tensor 构造张量。
+ACT	detr/util/misc.py	121	torch.cat	External	torch.cat	顶部导入 torch，cat 为该包属性。
+ACT	detr/setup.py	4	setup	External	distutils.core.setup	第1行从 distutils.core 显式导入。按实验 Python 3.14 归为非标准库导入，未验证包可用性，不能连到 detr.setup 模块。
+ACT	detr/util/misc.py	416	print	Unknown		第375行可能重写 builtins.print，运行历史未知，不计分。
+ACT	detr/util/misc.py	424	print	Unknown		第375行会修改进程级 print；即使当前路径尚未执行第429行，也无法排除之前修改，不计分。
+CodeInsight	cognitive/indexing/indexer.py	206	PythonParser	Internal	cognitive.parsing.python_parser.PythonParser	第62行显式导入类，调用类本身，项目源码位于 src。
+CodeInsight	cognitive/indexing/indexer.py	216	parser.supports	Internal	cognitive.parsing.python_parser.PythonParser.supports	第206行实例化 PythonParser，调用该类的 supports 方法。
+CodeInsight	cognitive/indexing/indexer.py	250	parser.parse	Internal	cognitive.parsing.python_parser.PythonParser.parse	同一函数第206行创建解析器，parse 是其方法。
+CodeInsight	cognitive/indexing/indexer.py	284	write_symbols	Internal	cognitive.indexing.symbols.write_symbols	第56至60行从 indexing.symbols 显式导入。
+CodeInsight	cognitive/indexing/indexer.py	300	build_bindings	Internal	cognitive.indexing.edges.build_bindings	第28至34行从 edges 导入，使用本模块导入绑定。
+CodeInsight	cognitive/indexing/indexer.py	318	EdgeResolver	Internal	cognitive.indexing.edges.EdgeResolver	第29行导入 edges 中的类，构造器调用按类符号计。
+CodeInsight	cognitive/indexing/indexer.py	321	write_edges	Internal	cognitive.indexing.edges.write_edges	第33行导入 edges 中的写边函数。
+CodeInsight	agent/ledger.py	40	self.record	Internal	agent.ledger.EventLedger.record	同类第43行定义 record，start 通过 self 调用。
+CodeInsight	agent/runtime.py	103	self._run_scoped	Internal	agent.runtime.AgentRuntime._run_scoped	固定版本同类第111行定义异步方法，await 不改变目标。
+CodeInsight	agent/answer.py	119	self.identity	Internal	agent.answer.Grounding.identity	Grounding 第177行定义 identity，通过实例访问。
+CodeInsight	agent/ledger.py	23	uuid.uuid4	Stdlib	uuid.uuid4	第16行导入标准库 uuid，调用 uuid4 生成标识。
+CodeInsight	agent/ledger.py	46	json.dumps	Stdlib	json.dumps	第14行导入 json，在写入前序列化 payload。
+CodeInsight	agent/ledger.py	62	json.loads	Stdlib	json.loads	第14行导入 json，在列表推导式中反序列化行内容。
+CodeInsight	llm/transport.py	91	asyncio.sleep	Stdlib	asyncio.sleep	第18行导入 asyncio，等待异步退避。
+CodeInsight	llm/transport.py	91	random.uniform	Stdlib	random.uniform	第19行导入 random，计算退避随机量，与同一行 sleep 分开标注。
+CodeInsight	llm/transport.py	99	range	Builtin	builtins.range	循环使用未被遮蔽的内置 range。
+CodeInsight	cognitive/retrieval/tokenizer.py	125	len	Builtin	builtins.len	_split_cjk 内未绑定 len，计算字符串长度。
+CodeInsight	llm/transport.py	48	httpx.AsyncClient	External	httpx.AsyncClient	第24行导入第三方 httpx，创建异步客户端。
+CodeInsight	llm/transport.py	49	httpx.Timeout	External	httpx.Timeout	第24行导入 httpx，Timeout 是包暴露的配置类。
+CodeInsight	llm/transport.py	50	httpx.Limits	External	httpx.Limits	第24行导入 httpx，Limits 为客户端连接限制配置类。
+CodeInsight	llm/transport.py	65	httpx.URL	External	httpx.URL	第24行导入 httpx，URL 是该第三方包下的类。
+CodeInsight	api/app.py	51	FastAPI	External	fastapi.FastAPI	第11行 from fastapi import FastAPI，裸名来自第三方库。
