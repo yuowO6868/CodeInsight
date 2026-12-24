@@ -770,10 +770,23 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
   const hasAnyActiveModel = Boolean(active)
   const selectedName = selectedProvider ? displayProviderName(selectedProvider) : ''
 
+  // 关闭前的兜底：加完模型容易直接点关闭/Esc，未保存的修改会悄悄丢失。
+  const requestClose = () => {
+    if (saving) return
+    if (
+      dirty &&
+      typeof window !== 'undefined' &&
+      !window.confirm('模型设置还有未保存的修改，确定放弃并关闭吗？')
+    ) {
+      return
+    }
+    onClose()
+  }
+
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={requestClose}
       title="模型设置"
       widthClass="max-w-4xl"
       closeOnBackdrop={!dirty && !saving}
@@ -1391,7 +1404,7 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
 
         <WebSettingsSection open={open} />
 
-        <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-3">
+        <div className="sticky bottom-0 z-10 -mx-1 flex items-center justify-between gap-3 border-t border-slate-200 bg-white/95 px-1 pb-1 pt-3 backdrop-blur">
           <div className="min-w-0 flex-1 text-[11px] leading-snug">
             {saveError ? (
               <span role="alert" className="break-words text-danger">
@@ -1402,13 +1415,13 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
                 已保存 · 下一次提问起生效
               </span>
             ) : dirty ? (
-              <span className="text-warning">有未保存的修改</span>
+              <span className="text-warning">有未保存的修改，点「保存」后才会生效</span>
             ) : (
               <span className="text-slate-400">配置保存在本机 .ci/models.json，API Key 不会回显</span>
             )}
           </div>
           <div className="flex shrink-0 gap-2">
-            <button type="button" className="wb-button" onClick={onClose} disabled={saving}>
+            <button type="button" className="wb-button" onClick={requestClose} disabled={saving}>
               关闭
             </button>
             <button
